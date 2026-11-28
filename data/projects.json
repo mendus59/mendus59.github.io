@@ -1,5 +1,46 @@
 [
   {
+    "slug": "journeys",
+    "name": "Journeys",
+    "category": "outdoors",
+    "tagline": "A shared trip planner: plan trips with friends, keep a wishlist of places, and look back on where you've been on a map and a timeline.",
+    "description": [
+      "Sign in with Google and add friends by email, even before they've joined.",
+      "Keep a wishlist of destinations plus the attractions, stays, restaurants and activities around them.",
+      "Plan trips with dates where everyone adds ideas and votes them up or down.",
+      "Log past trips with a journal, tick off what you did, and rate and review each place.",
+      "See every saved place and trip on one map, and all your trips on a timeline by year."
+    ],
+    "icon": "assets/icons/journeys.svg",
+    "skills": [
+      "TypeScript",
+      "React",
+      "Firebase",
+      "Leaflet"
+    ],
+    "stack": [
+      "React",
+      "TypeScript",
+      "Vite",
+      "Firebase",
+      "Firestore",
+      "Leaflet",
+      "OpenStreetMap"
+    ],
+    "links": [
+      {
+        "label": "Open Journeys",
+        "url": "https://mendus59.github.io/Journeys/",
+        "primary": true
+      },
+      {
+        "label": "Source",
+        "url": "https://github.com/mendus59/Journeys"
+      }
+    ],
+    "screenshot": "assets/screenshots/journeys.jpg"
+  },
+  {
     "slug": "streamsavvy",
     "name": "StreamSavvy",
     "category": "money",
