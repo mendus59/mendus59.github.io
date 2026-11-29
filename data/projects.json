@@ -5,7 +5,8 @@
     "category": "outdoors",
     "tagline": "A shared trip planner: plan trips with friends, keep a wishlist of places, and look back on where you've been on a map and a timeline.",
     "description": [
-      "Sign in with Google and add friends by email, even before they've joined.",
+      "Try a demo with made-up trips and friends without signing in, or sign in with Google to plan your own.",
+      "Add friends by email, even before they've joined.",
       "Keep a wishlist of destinations plus the attractions, stays, restaurants and activities around them.",
       "Plan trips with dates where everyone adds ideas and votes them up or down.",
       "Log past trips with a journal, tick off what you did, and rate and review each place.",
@@ -32,6 +33,10 @@
         "label": "Open Journeys",
         "url": "https://mendus59.github.io/Journeys/",
         "primary": true
+      },
+      {
+        "label": "Try the demo",
+        "url": "https://mendus59.github.io/Journeys/?demo"
       },
       {
         "label": "Source",
