@@ -315,13 +315,13 @@
     "slug": "whaletracker",
     "name": "WhaleTracker",
     "category": "outdoors",
-    "tagline": "Live map of whale and orca sightings around Puget Sound, from public sighting reports, iNaturalist and scientific datasets.",
+    "tagline": "Live map of whale and orca sightings around Puget Sound, from public reports, hydrophones, iNaturalist, Happywhale and scientific datasets.",
     "description": [
-      "See sightings from Orca Network, Whale Alert and partners (via Acartia), iNaturalist and OBIS on one map.",
+      "See sightings from Orca Network, Whale Alert and partners (via Acartia), iNaturalist, Happywhale (via GBIF) and OBIS on one map.",
+      "See where Orcasound hydrophone listeners heard whales.",
       "Filter by time range, species, orca ecotype, pod or individual (J pod, J35, T65A and more), and source.",
       "Scrub or play a timeline, in cumulative or moving-window mode.",
       "See linked tracks and a simple 3-hour movement prediction for groups on the move.",
-      "Click a sighting or moving group to zoom to it and highlight it.",
       "Sign in with Google or email to follow whales and keep your filters."
     ],
     "icon": "assets/icons/whaletracker.svg",
