@@ -45,7 +45,9 @@ a { color: var(--accent); }
 .site-header { padding: 56px 0 32px; }
 .site-header h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.75rem); letter-spacing: -0.02em; }
 .tagline { margin: 6px 0 16px; color: var(--muted); font-size: clamp(1rem, 0.9rem + 0.4vw, 1.2rem); }
-.header-links { display: flex; gap: 16px; }
+.site-header h1 { margin-bottom: 14px; }
+.header-links { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.header-links a[aria-current="page"] { color: var(--text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
 .header-links a { font-weight: 600; text-decoration: none; }
 .header-links a:hover { text-decoration: underline; }
 
