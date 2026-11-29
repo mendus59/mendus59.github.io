@@ -8,7 +8,7 @@
 #       permissions:
 #         contents: write
 #       with:
-#         url: https://mendus59.github.io/MyApp/
+#         url: https://patmendus.com/MyApp/
 #
 # It uploads no artifacts (nothing counts against Actions storage) and uses the runner's own Chrome.
 name: Project screenshot

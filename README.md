@@ -1,6 +1,6 @@
 # mendus59.github.io
 
-Pat Mendus's project showcase, served by GitHub Pages at <https://mendus59.github.io/>.
+Pat Mendus's project showcase, served by GitHub Pages at <https://patmendus.com/> (custom domain, set in the repo's Pages settings and recorded in `CNAME`; <https://mendus59.github.io/> redirects there).
 
 Plain HTML, CSS and JavaScript with no build step. The project cards are generated from
 [`data/projects.json`](data/projects.json).
@@ -109,7 +109,7 @@ since a removed card comes back on the next run.
 
 ## Admin panel
 
-[`/admin/`](https://mendus59.github.io/admin/) edits `data/projects.json` in the browser:
+[`/admin/`](https://patmendus.com/admin/) edits `data/projects.json` in the browser:
 show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
 A card whose summary syncs from a README shows its summary and description read-only; untick
 "Keep the summary in sync with the project's README" to write them by hand instead.

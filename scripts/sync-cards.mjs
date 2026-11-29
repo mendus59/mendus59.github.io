@@ -140,6 +140,9 @@ export function storeLinks(md) {
 }
 
 const norm = (u) => String(u ?? "").trim().toLowerCase().replace(/[?#].*$/, "").replace(/\/+$/, "");
+// The owner's GitHub Pages sites are served from the custom domain of the user site.
+const PAGES_DOMAINS = { mendus59: "https://patmendus.com" };
+const pagesOrigin = (owner) => PAGES_DOMAINS[owner.toLowerCase()] ?? `https://${owner.toLowerCase()}.github.io`;
 const isGitHub = (u) => /^https:\/\/github\.com\//i.test(u ?? "");
 
 /** {tag, asset} | {latest:true, asset} for a release-download link of this repo, else null. */
@@ -262,7 +265,7 @@ export async function syncCards({ dryRun }) {
       const readme = await api(`/repos/${repo}/readme`, "application/vnd.github.raw+json").then((b) => b?.toString("utf8") ?? "", () => "");
       const homepage = /^https?:\/\//i.test(info.homepage ?? "") ? info.homepage.trim() : "";
       const owner = info.owner.login.toLowerCase();
-      const pagesUrl = info.has_pages ? `https://${owner}.github.io/${info.name}/` : "";
+      const pagesUrl = info.has_pages ? `${pagesOrigin(owner)}/${info.name}/` : "";
       const liveNow = homepage || pagesUrl;
       const links = (p.links ??= []);
       const cardLive = links.find((l) => /^https?:\/\//i.test(l.url) && !isGitHub(l.url))?.url ?? "";
@@ -322,7 +325,7 @@ export async function syncCards({ dryRun }) {
             notes.push("now shown (it has a live site)");
           }
         }
-        const pagesLink = links.find((l) => norm(l.url) === norm(`https://${owner}.github.io/${info.name}`));
+        const pagesLink = links.find((l) => [pagesUrl || `${pagesOrigin(owner)}/${info.name}/`, `https://${owner}.github.io/${info.name}`].some((u) => norm(l.url) === norm(u)));
         if (pagesLink && !info.has_pages) notes.push(`⚠️ "${pagesLink.label}" points at a GitHub Pages site the repo no longer has`);
 
         // ----- downloads -----

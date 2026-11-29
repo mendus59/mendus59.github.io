@@ -25,6 +25,8 @@ const ROOT = new URL("../", import.meta.url);
 const DATA_PATH = new URL("data/projects.json", ROOT);
 const IGNORE_PATH = new URL("data/discover-ignore.json", ROOT);
 const OWNER = process.env.SITE_OWNER || process.env.GITHUB_REPOSITORY_OWNER || "mendus59";
+// Custom domain of the owner's user site; its project sites are served under it.
+const PAGES_ORIGIN = process.env.PAGES_ORIGIN || (OWNER.toLowerCase() === "mendus59" ? "https://patmendus.com" : `https://${OWNER.toLowerCase()}.github.io`);
 const SITE_REPO = `${OWNER}.github.io`.toLowerCase();
 
 // Language → the skill chip already used on the site. Anything else is used as-is.
@@ -86,6 +88,10 @@ export function listedRepos(projects, owner = OWNER) {
       if (m) seen.add(`${m[1]}/${m[2]}`);
       m = url.match(/^https:\/\/([\w-]+)\.github\.io\/([\w.-]+)/);
       if (m) seen.add(`${m[1]}/${m[2]}`);
+      if (url.startsWith(`${PAGES_ORIGIN.toLowerCase()}/`)) {
+        const name = url.slice(PAGES_ORIGIN.length + 1).split(/[/?#]/)[0];
+        if (name) seen.add(`${o}/${name}`);
+      }
     }
   }
   seen.add(`${o}/${o}.github.io`);
@@ -184,7 +190,7 @@ async function buildCard(repo, taken) {
   const stack = langs.slice(0, 5);
 
   const homepage = /^https?:\/\//i.test(repo.homepage ?? "") ? repo.homepage.trim() : "";
-  const pagesUrl = repo.has_pages ? `https://${OWNER.toLowerCase()}.github.io/${repo.name}/` : "";
+  const pagesUrl = repo.has_pages ? `${PAGES_ORIGIN}/${repo.name}/` : "";
   const live = homepage || pagesUrl;
   const source = { label: "Source", url: repo.html_url };
   const links = live ? [{ label: `Open ${name}`, url: live, primary: true }, source] : [{ ...source, primary: true }];
