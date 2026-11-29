@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About · Pat Mendus</title>
+  <meta name="description" content="Patrick Mendus, senior integrations engineer in identity and access management, and builder of side projects from tide forecasts to guitar transcription.">
+  <link rel="canonical" href="https://patmendus.com/about/">
+  <meta property="og:type" content="profile">
+  <meta property="og:url" content="https://patmendus.com/about/">
+  <meta property="og:title" content="About Pat Mendus">
+  <meta property="og:description" content="Senior integrations engineer in identity and access management, based in Kitsap, Washington.">
+  <meta property="og:image" content="https://patmendus.com/assets/img/patrick.jpg">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/styles.css">
+  <link rel="stylesheet" href="../assets/pages.css">
+  <script type="module" src="contact.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <h1>Pat Mendus</h1>
+      <nav class="header-links" aria-label="Site">
+        <a href="../">Projects</a>
+        <a href="./" aria-current="page">About</a>
+        <a href="../resume/">Résumé</a>
+        <a href="https://github.com/mendus59">GitHub</a>
+        <a href="https://www.linkedin.com/in/patrick-mendus">LinkedIn</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="about-intro" aria-labelledby="about-heading">
+      <img class="about-photo" src="../assets/img/patrick.jpg" width="800" height="800"
+           alt="Patrick in a wide-brimmed hat in a Pacific Northwest forest, holding a large lobster mushroom">
+      <div>
+        <h2 id="about-heading">Hi, I'm Patrick.</h2>
+        <p class="lead">I'm a senior integrations engineer on the Identity and Access Management team in Disney's Global Information Security group, and lead engineer at LegacyMark. I live in Kitsap, Washington.</p>
+        <p>At Disney I build the tools that make secure access easy to get right. Right now that's a self-service way for more than 5,000 application teams to set up their own SAML and OIDC integrations in Okta. At LegacyMark I lead a small team building the Django API behind a cemetery mapping and management platform.</p>
+      </div>
+    </section>
+
+    <h2>How I got here</h2>
+    <p>I started out in history and libraries. After a history degree from Saint Vincent College, I taught history and ran the library at a new international school in Fuzhou, China, where I also served as acting principal for six weeks while the school was being founded. Back home I studied web design, then earned a master's in computer science at Illinois Tech.</p>
+
+    <h2>Outside work</h2>
+    <p>I build apps for whatever I'm curious about: shellfish safety and tide forecasts, guitar transcription, rental property math, and a tool that checks whether new laws and rulings have any precedent. They're all on the <a href="../">projects page</a>. When I'm not coding, I'm usually out foraging. That's a lobster mushroom in the photo.</p>
+
+    <section class="contact" id="contact" aria-labelledby="contact-heading">
+      <h2 id="contact-heading">Get in touch</h2>
+      <p class="muted">Send a message here and it comes straight to my inbox.</p>
+      <div class="contact-links">
+        <a class="btn" href="https://www.linkedin.com/in/patrick-mendus">LinkedIn</a>
+        <a class="btn" href="https://github.com/mendus59">GitHub</a>
+        <button class="btn" type="button" id="reveal-email" hidden>Show email address</button>
+      </div>
+      <form id="contact-form" hidden>
+        <div class="form-row">
+          <div class="field"><label for="cf-name">Name</label><input id="cf-name" name="name" autocomplete="name" required></div>
+          <div class="field"><label for="cf-email">Your email</label><input id="cf-email" name="email" type="email" autocomplete="email" required></div>
+        </div>
+        <div class="field"><label for="cf-message">Message</label><textarea id="cf-message" name="message" required></textarea></div>
+        <div class="hp" aria-hidden="true"><label for="cf-botcheck">Leave this empty</label><input id="cf-botcheck" name="botcheck" type="checkbox" tabindex="-1"></div>
+        <button class="btn btn-primary" type="submit">Send message</button>
+        <p class="form-status" id="form-status" role="status"></p>
+      </form>
+      <noscript><p>Turn on JavaScript to use the contact form, or reach me on <a href="https://www.linkedin.com/in/patrick-mendus">LinkedIn</a>.</p></noscript>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap muted">© <span id="year"></span> Pat Mendus</div>
+  </footer>
+</body>
+</html>
