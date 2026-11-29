@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Takes a screenshot of a project's live site for its README and its card on https://mendus59.github.io.
+// Takes a screenshot of a project's live site for its README and its card on https://patmendus.com.
 // Run by each project repo's "Screenshot" workflow (through .github/workflows/project-screenshot.yml).
 //
-//   node capture-screenshot.mjs --url https://mendus59.github.io/App/ --out docs/screenshot.jpg
+//   node capture-screenshot.mjs --url https://patmendus.com/App/ --out docs/screenshot.jpg
 //     [--width 1280] [--height 800] [--wait 3000] [--prepare "document.querySelector('#play').click()"]
 //     [--threshold 0.02]
 //
