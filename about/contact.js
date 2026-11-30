@@ -2,7 +2,7 @@
 // Messages go through Web3Forms (https://web3forms.com), which forwards them to Patrick's inbox,
 // so his address never appears in the page. The access key below is meant to be public: it can
 // only send mail to the address it was created for.
-const WEB3FORMS_KEY = "";
+const WEB3FORMS_KEY = "fa4ca80d-9110-4a14-9fa1-e406de0fe385";
 
 // Fallback while no key is set: the address is assembled only after a click, so it is not in the
 // HTML for scrapers to read.
