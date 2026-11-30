@@ -863,7 +863,8 @@
         "label": "Source",
         "url": "https://github.com/mendus59/action-mimic"
       }
-    ]
+    ],
+    "screenshot": "assets/screenshots/action-mimic.webp"
   },
   {
     "slug": "fedreg",
