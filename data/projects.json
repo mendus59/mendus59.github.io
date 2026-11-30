@@ -393,7 +393,8 @@
         "url": "https://github.com/mendus59/LuthiersPen"
       }
     ],
-    "screenshot": "assets/screenshots/luthierspen.jpg"
+    "screenshot": "assets/screenshots/luthierspen.jpg",
+    "featured": true
   },
   {
     "slug": "metabolismmath",
@@ -597,7 +598,8 @@
         "url": "https://github.com/mendus59/costal_forager"
       }
     ],
-    "screenshot": "assets/screenshots/coastal-forager.jpg"
+    "screenshot": "assets/screenshots/coastal-forager.jpg",
+    "featured": true
   },
   {
     "slug": "tidewidget",
@@ -762,7 +764,8 @@
         "url": "https://github.com/mendus59/is_this_normal"
       }
     ],
-    "screenshot": "assets/screenshots/is_this_normal.jpg"
+    "screenshot": "assets/screenshots/is_this_normal.jpg",
+    "featured": true
   },
   {
     "slug": "nominated",
