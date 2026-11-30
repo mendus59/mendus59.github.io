@@ -1,6 +1,26 @@
 import { projectCard, projectRow } from "./card.js";
+import { FIREBASE_CONFIG } from "./firebase-config.js";
 
-const state = { projects: [], categories: [] };
+const state = { projects: [], categories: [], featuredSlugs: null };
+const FEATURED_COUNT = 3;
+
+// The admin saves the three featured slugs to the public Firestore doc public/featured; read it over REST (no SDK)
+// so a change shows at once. If Firebase is missing, slow or empty, the "featured" flags in projects.json are used
+// (the card sync copies the Firestore picks into them).
+async function loadFeaturedSlugs() {
+  if (!FIREBASE_CONFIG) return null;
+  const { projectId, apiKey } = FIREBASE_CONFIG;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/public/featured?key=${encodeURIComponent(apiKey)}`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return null;
+    const values = (await res.json()).fields?.slugs?.arrayValue?.values ?? [];
+    const slugs = values.map((v) => v.stringValue).filter(Boolean);
+    return slugs.length ? slugs : null;
+  } catch {
+    return null;
+  }
+}
 const OTHER = { id: "other", name: "Other projects" };
 
 // Featured projects (featured: true) come first as full cards. Every project, featured ones included, is
@@ -34,7 +54,12 @@ function section(cat, projects) {
 }
 
 function renderProjects() {
-  const featured = state.projects.filter((p) => p.featured);
+  const bySlug = new Map(state.projects.map((p) => [p.slug, p]));
+  const featured = (
+    state.featuredSlugs
+      ? state.featuredSlugs.map((s) => bySlug.get(s)).filter(Boolean) // hidden or removed picks drop out
+      : state.projects.filter((p) => p.featured)
+  ).slice(0, FEATURED_COUNT);
   document.getElementById("featured").replaceChildren(...featured.map((p) => projectCard(p)));
   document.getElementById("featured-section").hidden = !featured.length;
   const shown = state.projects; // featured projects are listed here too
@@ -52,6 +77,7 @@ function renderProjects() {
 
 async function init() {
   document.getElementById("year").textContent = new Date().getFullYear();
+  const featuredSlugs = loadFeaturedSlugs();
   try {
     const res = await fetch("data/projects.json");
     state.projects = (await res.json()).filter((p) => !p.hidden);
@@ -64,6 +90,7 @@ async function init() {
   } catch {
     state.categories = []; // everything falls under "Other projects"
   }
+  state.featuredSlugs = await featuredSlugs;
   renderProjects();
 }
 

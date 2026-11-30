@@ -1,0 +1,28 @@
+// Firestore rules for the patmendus.com admin. The admin page shows this file with your account's UID filled in;
+// paste that into Firebase console → Firestore Database → Rules and press Publish.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null && request.auth.uid == "OWNER_UID";
+    }
+
+    // The three featured apps: anyone can read (the public page does), only the owner can change, always 3 slugs.
+    match /public/featured {
+      allow read: if true;
+      allow write: if isOwner()
+        && request.resource.data.keys().hasOnly(["slugs", "updatedAt"])
+        && request.resource.data.slugs is list
+        && request.resource.data.slugs.size() == 3;
+    }
+
+    // Private tool links and the saved GitHub token: the owner only.
+    match /private/{doc} {
+      allow read, write: if isOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.github.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../">
-  <title>Projects admin</title>
+  <title>Admin</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
@@ -16,18 +16,59 @@
 <body>
   <header class="site-header admin-header">
     <div class="wrap">
-      <h1>Projects admin</h1>
-      <p class="tagline">Show, hide, add, edit and remove the projects on <a href="./">the public page</a>.</p>
+      <h1>Admin</h1>
+      <p class="tagline">Private tools, featured apps and the project list for <a href="./">the public site</a>.</p>
+      <nav id="tabs" class="admin-tabs" aria-label="Admin sections" hidden>
+        <a href="admin/#tools" data-view="tools">Private tools</a>
+        <a href="admin/#featured" data-view="featured">Featured</a>
+        <a href="admin/#projects" data-view="list">All projects</a>
+        <button id="signout" class="btn btn-sm" type="button">Sign out</button>
+      </nav>
     </div>
   </header>
 
   <main class="wrap">
-    <!-- Sign in -->
+    <!-- Google sign-in gate -->
+    <section id="gate" class="panel" hidden>
+      <div id="gate-loading"><p class="muted">Loading…</p></div>
+
+      <div id="gate-setup" hidden>
+        <h2>Set up Google sign-in</h2>
+        <p>The admin uses a Firebase project for Google sign-in. Firestore's rules, not this page, decide who gets in.</p>
+        <ol class="steps">
+          <li>In the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase console</a>, add a project (for example <code>patmendus-site</code>, no Analytics).</li>
+          <li>Build → Authentication → Get started → Google → Enable. Then Settings → Authorized domains → add <code>patmendus.com</code>.</li>
+          <li>Build → Firestore Database → Create database (production mode).</li>
+          <li>Project settings → Your apps → Web (<code>&lt;/&gt;</code>) → register, and copy the <code>firebaseConfig</code> values into <code>assets/firebase-config.js</code>.</li>
+        </ol>
+      </div>
+
+      <div id="gate-signin" hidden>
+        <h2>Sign in</h2>
+        <p>Only Pat's Google account can open the admin.</p>
+        <div class="btn-row"><button id="google-signin" class="btn btn-primary" type="button">Sign in with Google</button></div>
+      </div>
+
+      <div id="gate-denied" hidden>
+        <h2>This account can't open the admin</h2>
+        <p>Signed in as <strong id="gate-email"></strong>. If this is your account and you're setting up, publish these
+          rules in Firebase console → Firestore Database → Rules, then press "Check again".</p>
+        <label class="stack-form"><span class="muted">Your UID: <code id="gate-uid"></code></span>
+          <textarea id="gate-rules" rows="12" readonly spellcheck="false"></textarea></label>
+        <div class="btn-row">
+          <button id="gate-copy" class="btn" type="button">Copy rules</button>
+          <button id="gate-retry" class="btn btn-primary" type="button">Check again</button>
+          <button id="gate-signout" class="btn" type="button">Use another account</button>
+        </div>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+    </section>
+
+    <!-- GitHub token, needed only to publish project edits -->
     <section id="signin" class="panel" hidden>
-      <h2>Sign in with a GitHub token</h2>
-      <p>Changes are saved as commits to <code>data/projects.json</code> in
-        <a href="https://github.com/mendus59/mendus59.github.io">mendus59/mendus59.github.io</a>, which redeploys the site.
-        The token stays in this browser and is only sent to <code>api.github.com</code>.</p>
+      <h2>Connect GitHub to edit projects</h2>
+      <p>Project edits are commits to <code>data/projects.json</code>, so this tab needs a GitHub token once. It's saved to
+        your account's private Firebase data (only your Google sign-in can read it), so other devices pick it up too.</p>
       <ol class="steps">
         <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → new fine-grained token</a>.</li>
         <li>Repository access: <em>Only select repositories</em> → <code>mendus59.github.io</code>.</li>
@@ -36,29 +77,71 @@
       </ol>
       <form id="signin-form" class="stack-form">
         <label>Token <input id="token" type="password" autocomplete="off" spellcheck="false" required placeholder="github_pat_…"></label>
-        <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
-        <div class="row"><button class="btn btn-primary" type="submit">Sign in</button></div>
+        <div class="btn-row"><button class="btn btn-primary" type="submit">Connect</button></div>
         <p id="signin-error" class="error" role="alert"></p>
       </form>
+    </section>
+
+    <!-- Private tools (owner-only Firestore document) -->
+    <section id="tools" hidden>
+      <div class="toolbar">
+        <p id="tools-status" class="muted" role="status"></p>
+        <div class="btn-row">
+          <button id="tool-add" class="btn" type="button">Add tool</button>
+        </div>
+      </div>
+      <div id="tool-groups"></div>
+      <form id="tool-form" class="panel stack-form" novalidate hidden>
+        <h2 id="tool-form-title">Add tool</h2>
+        <label>Name <input name="name" required placeholder="Contract Income Target"></label>
+        <label>Address <input name="url" type="url" required placeholder="https://…"></label>
+        <label>Group <small class="muted">tools with the same group are listed together</small>
+          <input name="group" list="tool-group-names" placeholder="Personal finance"></label>
+        <datalist id="tool-group-names"></datalist>
+        <label>Note <small class="muted">optional, one line</small><input name="note"></label>
+        <p id="tool-error" class="error" role="alert"></p>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit">Save</button>
+          <button id="tool-cancel" class="btn" type="button">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Featured picker -->
+    <section id="featured" hidden>
+      <div class="toolbar">
+        <p id="featured-status" class="muted" role="status"></p>
+      </div>
+      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="./">the projects page</a>, in the order listed here, and stay in their category below too. Saving updates the live page right away.</p>
+      <ol id="featured-picks" class="rows"></ol>
+      <h2 class="preview-label muted">Everything else that's visible</h2>
+      <ol id="featured-rows" class="rows"></ol>
+      <div id="featured-bar" class="publish-bar" hidden>
+        <p id="featured-error" class="error" role="alert"></p>
+        <button id="featured-reset" class="btn" type="button">Undo changes</button>
+        <button id="featured-save" class="btn btn-primary" type="button">Save featured</button>
+      </div>
     </section>
 
     <!-- Project list -->
     <section id="list" hidden>
       <div class="toolbar">
         <p id="status" class="muted" role="status"></p>
-        <div class="row">
+        <div class="btn-row">
           <button id="add" class="btn" type="button">Add project</button>
           <button id="reload" class="btn" type="button">Reload</button>
-          <button id="signout" class="btn" type="button">Sign out</button>
+          <button id="forget-token" class="btn" type="button">Disconnect GitHub</button>
         </div>
       </div>
       <ol id="rows" class="rows"></ol>
-      <div id="publish-bar" class="publish-bar" hidden>
-        <input id="commit-msg" type="text" aria-label="Commit message" placeholder="Describe the change (optional)">
-        <button id="discard" class="btn" type="button">Discard</button>
-        <button id="publish" class="btn btn-primary" type="button">Publish changes</button>
-      </div>
     </section>
+
+    <div id="publish-bar" class="publish-bar" hidden>
+      <p id="publish-error" class="error" role="alert"></p>
+      <input id="commit-msg" type="text" aria-label="Commit message" placeholder="Describe the change (optional)">
+      <button id="discard" class="btn" type="button">Discard</button>
+      <button id="publish" class="btn btn-primary" type="button">Publish changes</button>
+    </div>
 
     <!-- Editor -->
     <section id="editor" hidden>
@@ -95,10 +178,10 @@
               downloads whose file has moved. It never removes a link.</p>
           </fieldset>
           <label class="check"><input name="hidden" type="checkbox"> Hidden from the public page</label>
-          <label class="check"><input name="featured" type="checkbox"> Featured at the top of the public page</label>
+          <p class="muted note">Pick the three featured apps on the <a href="admin/#featured">Featured</a> tab.</p>
           <label class="check"><input name="private" type="checkbox"> Show a "Private" badge (don't add a source link)</label>
           <p id="edit-error" class="error" role="alert"></p>
-          <div class="row">
+          <div class="btn-row">
             <button class="btn btn-primary" type="submit">Done</button>
             <button id="cancel-edit" class="btn" type="button">Cancel</button>
           </div>
