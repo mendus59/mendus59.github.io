@@ -105,8 +105,9 @@ export function renderSettings(root, ctx) {
   </form>
 
   <div class="panel">
-    <h2>Joint deposits check</h2>
-    <p class="muted fin-sub">Money into your joint bank accounts in the last 90 days (and transfers out), and how the ledger counted each one. If a payment from ${esc(cfg.names.partner)} shows "Not counted", link their account and mark it Partner's under Accounts, or copy a word from its text into "Transfers with partner's account contain" above.</p>
+    <div class="viz-head"><h2>Joint deposits check</h2>
+      <select id="checkSince" aria-label="Period"><option value="">Last 90 days</option><option value="ledger"${cfg.checkSince === "ledger" ? " selected" : ""}>Since the ledger start</option></select></div>
+    <p class="muted fin-sub">Money into your joint bank accounts (and transfers out), and how the ledger counted each one. If a payment from ${esc(cfg.names.partner)} shows "Not counted", link their account and mark it Partner's under Accounts, or copy a word from its text into "Transfers with partner's account contain" above.</p>
     ${
       ctx.jointDeposits?.length
         ? `<div class="fin-scroll"><table class="set-roles"><tr><th>Date</th><th>Amount</th><th>Text from the bank</th><th>Plaid category</th><th>Counted as</th></tr>${ctx.jointDeposits
@@ -198,6 +199,7 @@ export function renderSettings(root, ctx) {
     }
     save({ ...ctx.cfg, roles: JSON.parse(JSON.stringify(roles)) }, q("#rolesMsg"), "Saved.");
   };
+  q("#checkSince").onchange = (e) => save({ ...ctx.cfg, checkSince: e.target.value }, q("#cfgMsg"), "");
   q("#cfgRestore").onclick = () => {
     let next;
     try {
