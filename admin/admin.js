@@ -1,6 +1,7 @@
-// Projects admin: edits data/projects.json on main through the GitHub API.
-// No server, no secrets in the repo: the owner signs in with their own fine-grained token,
-// which stays in this browser (sessionStorage, or localStorage if "remember" is ticked).
+// Admin: private tool links, the three featured apps, and the full project list.
+// No server, no secrets in this public repo: the owner signs in with their own fine-grained token, which stays in
+// this browser (sessionStorage, or localStorage if "remember" is ticked). GitHub enforces access: the project data is
+// public to read but only that token can commit to it, and the tool links live in a private repo only it can read.
 
 import { projectCard, escape, safeUrl } from "../assets/card.js";
 
@@ -10,6 +11,9 @@ const BRANCH = "main";
 const DATA_PATH = "data/projects.json";
 const ICON_DIR = "assets/icons";
 const TOKEN_KEY = "admin.github-token";
+const PRIVATE_REPO = "admin-private"; // must be a private repo; holds tools.json
+const TOOLS_PATH = "tools.json";
+const FEATURED_COUNT = 3;
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +25,9 @@ const state = {
   icons: new Map(), // repo path -> { base64, objectUrl } for uploads not yet published
   editing: null, // index being edited, or -1 for a new project
   draftLinks: [],
+  view: "tools",
+  tools: null, // { list, sha } once loaded from the private repo
+  toolEditing: null, // index, or -1 for a new tool
 };
 
 // ---------- storage ----------
@@ -57,8 +64,8 @@ class ApiError extends Error {
   }
 }
 
-async function gh(path, { method = "GET", body } = {}) {
-  const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}${path}`, {
+async function gh(path, { method = "GET", body, repo = REPO } = {}) {
+  const res = await fetch(`https://api.github.com/repos/${OWNER}/${repo}${path}`, {
     method,
     headers: {
       Accept: "application/vnd.github+json",
@@ -74,7 +81,9 @@ async function gh(path, { method = "GET", body } = {}) {
     try {
       msg = (await res.json()).message || msg;
     } catch {}
-    throw new ApiError(res.status, msg);
+    const err = new ApiError(res.status, msg);
+    err.repo = repo;
+    throw err;
   }
   return res.status === 204 ? null : res.json();
 }
@@ -161,9 +170,30 @@ function clearIcons() {
 
 // ---------- views ----------
 
+const VIEWS = ["signin", "tools", "featured", "list", "editor"];
+const HASH_VIEW = { "#tools": "tools", "#featured": "featured", "#projects": "list" };
+
 function show(view) {
-  for (const id of ["signin", "list", "editor"]) $(id).hidden = id !== view;
+  for (const id of VIEWS) $(id).hidden = id !== view;
+  $("tabs").hidden = view === "signin";
+  const tab = view === "editor" ? "list" : view;
+  for (const a of $("tabs").querySelectorAll("a")) {
+    if (a.dataset.view === tab) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  // The publish bar holds project changes, made on both the Featured and All projects tabs.
+  $("publish-bar").hidden = !(dirty() && (view === "featured" || view === "list"));
+  if (view !== "signin" && view !== "editor") state.view = view;
   window.scrollTo(0, 0);
+}
+
+function route() {
+  if (!state.token) return show("signin");
+  const view = HASH_VIEW[location.hash] ?? "tools";
+  if (view === "featured") renderFeatured();
+  if (view === "list") renderList();
+  if (view === "tools" && !state.tools) loadTools();
+  show(view);
 }
 
 const dirty = () =>
@@ -206,7 +236,84 @@ function renderList() {
   setStatus(
     `${state.projects.length} projects, ${visible} visible.` + (isDirty ? " You have unpublished changes." : ""),
   );
-  $("publish-bar").hidden = !isDirty;
+  renderPublishBar();
+}
+
+function renderPublishBar() {
+  const isDirty = dirty();
+  $("publish-bar").hidden = !(isDirty && (state.view === "featured" || state.view === "list") && $("editor").hidden);
+  $("publish-error").textContent = isDirty ? featuredProblem() ?? "" : "";
+}
+
+// ---------- featured ----------
+
+const isFeatured = (p) => p.featured && !p.hidden;
+
+// Publishing is blocked unless exactly three visible projects are featured (or every visible one, if fewer exist).
+function featuredProblem() {
+  const need = Math.min(FEATURED_COUNT, state.projects.filter((p) => !p.hidden).length);
+  const n = state.projects.filter(isFeatured).length;
+  if (n === need) return null;
+  return `Pick exactly ${need} featured apps on the Featured tab before publishing (${n} picked now).`;
+}
+
+function featuredRow(p, actions) {
+  const li = document.createElement("li");
+  li.className = "row-item";
+  const src = iconSrc(p);
+  li.innerHTML = `
+    ${src ? `<img class="card-icon" src="${escape(src)}" alt="" width="40" height="40">` : `<span class="icon-blank"></span>`}
+    <div class="row-text">
+      <strong>${escape(p.name || "(untitled)")}</strong>
+      <p class="muted">${escape(p.tagline || "")}</p>
+    </div>
+    <div class="row-actions"></div>`;
+  const box = li.querySelector(".row-actions");
+  for (const [label, fn, opts = {}] of actions) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `btn btn-sm${opts.primary ? " btn-primary" : ""}`;
+    b.textContent = label;
+    if (opts.aria) b.setAttribute("aria-label", opts.aria);
+    b.disabled = !!opts.disabled;
+    b.addEventListener("click", fn);
+    box.append(b);
+  }
+  return li;
+}
+
+function renderFeatured() {
+  const P = state.projects;
+  const picks = P.filter(isFeatured);
+  const full = picks.length >= FEATURED_COUNT;
+  // Featured cards appear in projects.json order, so moving a pick swaps it with the previous/next pick in the file.
+  const swap = (a, b) => {
+    const i = P.indexOf(a);
+    const j = P.indexOf(b);
+    [P[i], P[j]] = [P[j], P[i]];
+    renderFeatured();
+  };
+  $("featured-picks").replaceChildren(
+    ...picks.map((p, k) =>
+      featuredRow(p, [
+        ["↑", () => swap(p, picks[k - 1]), { disabled: k === 0, aria: `Move ${p.name} up` }],
+        ["↓", () => swap(p, picks[k + 1]), { disabled: k === picks.length - 1, aria: `Move ${p.name} down` }],
+        ["Remove", () => { delete p.featured; renderFeatured(); }],
+      ]),
+    ),
+  );
+  $("featured-rows").replaceChildren(
+    ...P.filter((p) => !p.hidden && !p.featured).map((p) =>
+      featuredRow(p, [["Feature", () => { p.featured = true; renderFeatured(); }, { primary: !full, disabled: full }]]),
+    ),
+  );
+  const left = FEATURED_COUNT - picks.length;
+  $("featured-status").textContent =
+    left > 0
+      ? `${picks.length} of ${FEATURED_COUNT} picked. Pick ${left} more.`
+      : `${FEATURED_COUNT} of ${FEATURED_COUNT} picked. Remove one to swap in another.` +
+        (dirty() ? " Publish to update the live site." : "");
+  renderPublishBar();
 }
 
 function rowAction(act, i) {
@@ -214,7 +321,10 @@ function rowAction(act, i) {
   // Hiding or showing by hand is a decision the sync shouldn't undo, so drop the "hidden until it has a live site" flag.
   if (act === "toggle") {
     if (p[i].hidden) delete p[i].hidden;
-    else p[i].hidden = true;
+    else {
+      p[i].hidden = true;
+      delete p[i].featured; // a hidden app can't stay featured
+    }
     delete p[i].autoHidden;
   }
   if (act === "up" && i > 0) [p[i - 1], p[i]] = [p[i], p[i - 1]];
@@ -247,7 +357,6 @@ function openEditor(index) {
   f.icon.value = p.icon ?? "";
   f.iconFile.value = "";
   f.hidden.checked = !!p.hidden;
-  f.featured.checked = !!p.featured;
   f.private.checked = !!p.private;
   f.summarySync.checked = p.summarySync !== false;
   f.iconSync.checked = p.iconSync !== false;
@@ -315,7 +424,6 @@ function readForm() {
   };
   if (f.private.checked) p.private = true;
   if (f.hidden.checked) p.hidden = true;
-  if (f.featured.checked) p.featured = true;
   if (!f.summarySync.checked) p.summarySync = false;
   if (!f.iconSync.checked) p.iconSync = false;
   if (!f.linkSync.checked) p.linkSync = false;
@@ -325,6 +433,7 @@ function readForm() {
     Object.entries(orig).filter(([k]) => !(k in p) && !["icon", "category", "private", "hidden", "featured", "summarySync", "iconSync", "linkSync", "autoHidden"].includes(k)),
   );
   if (orig.autoHidden && p.hidden) p.autoHidden = true;
+  if (orig.featured && !p.hidden) p.featured = true; // featured is set on the Featured tab; hiding drops it
   return { ...p, ...extra };
 }
 
@@ -380,8 +489,8 @@ function saveEditor(e) {
   if (state.editing === -1) state.projects.push(p);
   else state.projects[state.editing] = p;
   state.editing = null;
-  renderList();
   show("list");
+  renderList();
 }
 
 async function onIconFile() {
@@ -415,13 +524,197 @@ async function onIconFile() {
   renderPreview();
 }
 
+// ---------- private tools ----------
+// tools.json in the private repo: [{ "name", "url", "group"?, "note"? }]. Read and written with the same token;
+// nothing about these tools is ever committed to the public site repo.
+
+const textToB64 = (t) => {
+  const bytes = new TextEncoder().encode(t);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+};
+
+function toolsSetup(detail) {
+  state.tools = null;
+  $("tools-setup").hidden = false;
+  $("tool-groups").replaceChildren();
+  $("tool-add").hidden = true;
+  $("tools-setup-detail").textContent = detail ?? "";
+  $("tools-status").textContent = "";
+}
+
+async function loadTools() {
+  $("tools-status").textContent = "Loading your tools…";
+  $("tools-setup").hidden = true;
+  $("tool-form").hidden = true;
+  let repo;
+  try {
+    repo = await gh("", { repo: PRIVATE_REPO });
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 403))
+      return toolsSetup("This token can't see admin-private yet: either the repository doesn't exist or the token wasn't given access to it.");
+    $("tools-status").textContent = describeError(err);
+    return;
+  }
+  // Refuse to use it if it was ever made public, so the links can't leak.
+  if (!repo.private)
+    return toolsSetup("admin-private is public. Make it private (Settings → General → Danger Zone → Change visibility) before adding links.");
+  try {
+    const file = await gh(`/contents/${TOOLS_PATH}`, { repo: PRIVATE_REPO });
+    const list = JSON.parse(b64ToText(file.content));
+    state.tools = { list: Array.isArray(list) ? list : [], sha: file.sha };
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 404)) {
+      $("tools-status").textContent = describeError(err);
+      return;
+    }
+    state.tools = { list: [], sha: null }; // created on the first save
+  }
+  renderTools();
+}
+
+async function saveTools(message) {
+  const body = { message, content: textToB64(JSON.stringify(state.tools.list, null, 2) + "\n") };
+  if (state.tools.sha) body.sha = state.tools.sha; // stale sha fails with 409 instead of overwriting
+  const res = await gh(`/contents/${TOOLS_PATH}`, { method: "PUT", body, repo: PRIVATE_REPO });
+  state.tools.sha = res.content.sha;
+}
+
+function renderTools() {
+  const list = state.tools.list;
+  $("tool-add").hidden = false;
+  $("tools-status").textContent = list.length
+    ? `${list.length} private tool${list.length === 1 ? "" : "s"}. Only your token can read this list.`
+    : "No private tools yet. Add one to get started.";
+  const groups = new Map();
+  list.forEach((t, i) => {
+    const g = (t.group ?? "").trim() || "Other";
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push([t, i]);
+  });
+  $("tool-group-names").replaceChildren(...[...groups.keys()].map((g) => new Option(g)));
+  $("tool-groups").replaceChildren(
+    ...[...groups].map(([name, items]) => {
+      const sec = document.createElement("section");
+      sec.className = "tool-group";
+      const h = document.createElement("h2");
+      h.textContent = name;
+      const ul = document.createElement("ul");
+      ul.className = "tool-list";
+      for (const [t, i] of items) {
+        const li = document.createElement("li");
+        li.className = "tool-card";
+        li.innerHTML = `
+          <a class="tool-link" href="${escape(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">
+            <strong>${escape(t.name)}</strong>
+            <span class="muted tool-host">${escape(hostOf(t.url))}</span>
+          </a>
+          ${t.note ? `<p class="muted">${escape(t.note)}</p>` : ""}
+          <div class="btn-row">
+            <button class="btn btn-sm" type="button" data-act="edit">Edit</button>
+            <button class="btn btn-sm" type="button" data-act="up" aria-label="Move ${escape(t.name)} up" ${i === 0 ? "disabled" : ""}>↑</button>
+            <button class="btn btn-sm btn-danger" type="button" data-act="remove">Remove</button>
+          </div>`;
+        li.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => toolAction(b.dataset.act, i)));
+        ul.append(li);
+      }
+      sec.append(h, ul);
+      return sec;
+    }),
+  );
+}
+
+const hostOf = (u) => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return "";
+  }
+};
+
+async function commitTools(message, revert) {
+  $("tools-status").textContent = "Saving…";
+  try {
+    await saveTools(message);
+    renderTools();
+    $("tools-status").textContent = "Saved.";
+    return true;
+  } catch (err) {
+    revert();
+    renderTools();
+    $("tools-status").textContent =
+      err instanceof ApiError && (err.status === 409 || err.status === 422)
+        ? "The list changed somewhere else. Reload the page, then try again."
+        : describeError(err);
+    return false;
+  }
+}
+
+function toolAction(act, i) {
+  const list = state.tools.list;
+  const before = structuredClone(list);
+  const revert = () => (state.tools.list = before);
+  if (act === "edit") return openToolForm(i);
+  if (act === "remove") {
+    if (!confirm(`Remove "${list[i].name}" from your private tools?`)) return;
+    const [t] = list.splice(i, 1);
+    commitTools(`Remove ${t.name}`, revert);
+  }
+  if (act === "up" && i > 0) {
+    [list[i - 1], list[i]] = [list[i], list[i - 1]];
+    commitTools("Reorder tools", revert);
+  }
+}
+
+function openToolForm(i) {
+  state.toolEditing = i;
+  const t = i === -1 ? {} : state.tools.list[i];
+  const f = $("tool-form");
+  $("tool-form-title").textContent = i === -1 ? "Add tool" : `Edit ${t.name}`;
+  f.name.value = t.name ?? "";
+  f.url.value = t.url ?? "";
+  f.group.value = t.group ?? (i === -1 ? "Personal finance" : "");
+  f.note.value = t.note ?? "";
+  $("tool-error").textContent = "";
+  f.hidden = false;
+  f.scrollIntoView({ block: "nearest" });
+  f.name.focus();
+}
+
+function wireTools() {
+  const f = $("tool-form");
+  $("tool-add").addEventListener("click", () => openToolForm(-1));
+  $("tools-retry").addEventListener("click", () => loadTools());
+  $("tool-cancel").addEventListener("click", () => (f.hidden = true));
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const t = { name: f.name.value.trim(), url: f.url.value.trim() };
+    const group = f.group.value.trim();
+    const note = f.note.value.trim();
+    if (group) t.group = group;
+    if (note) t.note = note;
+    if (!t.name) return ($("tool-error").textContent = "Give the tool a name.");
+    if (!/^https:\/\/[^\s/]+/i.test(t.url)) return ($("tool-error").textContent = "Use a full https:// address.");
+    const list = state.tools.list;
+    const before = structuredClone(list);
+    const editing = state.toolEditing;
+    if (editing === -1) list.push(t);
+    else list[editing] = { ...list[editing], ...t, ...(group ? {} : { group: undefined }), ...(note ? {} : { note: undefined }) };
+    if (editing !== -1) for (const k of ["group", "note"]) if (list[editing][k] === undefined) delete list[editing][k];
+    f.hidden = true;
+    const ok = await commitTools(editing === -1 ? `Add ${t.name}` : `Update ${t.name}`, () => (state.tools.list = before));
+    if (!ok) f.hidden = false;
+  });
+}
+
 // ---------- wiring ----------
 
 function describeError(err) {
   if (err instanceof ApiError) {
     if (err.status === 401) return "GitHub didn't accept that token. Check it hasn't expired.";
     if (err.status === 403 || err.status === 404)
-      return "That token can't reach mendus59.github.io. Give it Contents: Read and write on that repository.";
+      return `That token can't reach ${err.repo ?? REPO}. Give it Contents: Read and write on that repository.`;
     if (err.status === 422 || err.status === 409)
       return "The site changed on GitHub since you loaded it. Reload, then make your changes again.";
     return `GitHub said: ${err.message}`;
@@ -429,12 +722,19 @@ function describeError(err) {
   return err.message || String(err);
 }
 
+// Sign-in checks the token against the site repo; the private tools load separately so a token without
+// admin-private access still works for featured and projects (the Tools tab shows how to add it).
 async function signIn(token) {
   state.token = token;
-  setStatus("Loading projects…");
-  show("list");
+  const site = await gh("");
+  if (!site.permissions?.push) {
+    const err = new ApiError(403, "no push");
+    err.repo = REPO;
+    throw err;
+  }
   await loadFromGitHub();
-  renderList();
+  state.tools = null;
+  route();
 }
 
 async function boot() {
@@ -459,7 +759,7 @@ async function boot() {
     try {
       setStatus("Loading projects…");
       await loadFromGitHub();
-      renderList();
+      route();
     } catch (err) {
       setStatus(describeError(err));
     }
@@ -468,26 +768,42 @@ async function boot() {
     if (dirty() && !confirm("You have unpublished changes. Sign out anyway?")) return;
     clearToken();
     state.token = null;
+    state.tools = null;
+    state.saved = state.projects = [];
+    $("tool-groups").replaceChildren();
     clearIcons();
     show("signin");
   });
+  window.addEventListener("hashchange", () => {
+    if (!$("editor").hidden) state.editing = null;
+    route();
+  });
+  wireTools();
   $("discard").addEventListener("click", () => {
     if (!confirm("Discard your unpublished changes?")) return;
     state.projects = structuredClone(state.saved);
     clearIcons();
-    renderList();
+    route();
   });
   $("publish").addEventListener("click", async () => {
+    const problem = featuredProblem();
+    if (problem) {
+      $("publish-error").textContent = problem;
+      return;
+    }
     const btn = $("publish");
     btn.disabled = true;
     setStatus("Publishing…");
     try {
       await publish($("commit-msg").value.trim() || "Update projects from the admin panel");
       $("commit-msg").value = "";
-      renderList();
-      setStatus("Published. The live site updates in about a minute.");
+      route();
+      const done = "Published. The live site updates in about a minute.";
+      setStatus(done);
+      $("featured-status").textContent = done;
     } catch (err) {
       setStatus(describeError(err));
+      $("publish-error").textContent = describeError(err);
     } finally {
       btn.disabled = false;
     }
@@ -510,6 +826,7 @@ async function boot() {
   $("cancel-edit").addEventListener("click", () => {
     state.editing = null;
     show("list");
+    renderList();
   });
   window.addEventListener("beforeunload", (e) => {
     if (state.token && dirty()) e.preventDefault();

@@ -34,7 +34,7 @@ function section(cat, projects) {
 }
 
 function renderProjects() {
-  const featured = state.projects.filter((p) => p.featured);
+  const featured = state.projects.filter((p) => p.featured).slice(0, 3); // the admin keeps this at exactly 3
   document.getElementById("featured").replaceChildren(...featured.map((p) => projectCard(p)));
   document.getElementById("featured-section").hidden = !featured.length;
   const shown = state.projects; // featured projects are listed here too

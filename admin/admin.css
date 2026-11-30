@@ -42,7 +42,7 @@ button.btn:disabled { opacity: 0.45; cursor: default; }
 .btn-sm { padding: 4px 10px; font-size: 0.85rem !important; border-radius: 8px; }
 .btn-danger { color: #b3261e !important; }
 @media (prefers-color-scheme: dark) { .btn-danger { color: #f2b8b5 !important; } }
-.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .error { color: #b3261e; margin: 0; min-height: 1em; }
 @media (prefers-color-scheme: dark) { .error { color: #f2b8b5; } }
 
@@ -102,3 +102,31 @@ button.btn:disabled { opacity: 0.45; cursor: default; }
 
 .note { margin: -6px 0 0; font-size: 0.9rem; }
 input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
+
+/* Tabs */
+.admin-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 16px; }
+.admin-tabs a {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+.admin-tabs a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.admin-tabs #signout { margin-left: auto; }
+.publish-bar .error { flex-basis: 100%; min-height: 0; }
+.publish-bar { flex-wrap: wrap; }
+#featured-picks .row-item { border-color: var(--accent); }
+
+/* Private tools */
+#tools-setup { max-width: 760px; margin-bottom: 16px; }
+#tool-form { max-width: 560px; margin: 16px 0 48px; }
+.tool-group h2 { font-size: 1.1rem; margin: 8px 0 10px; }
+.tool-list { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tool-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tool-card p { margin: 0; font-size: 0.9rem; }
+.tool-link { display: flex; flex-direction: column; text-decoration: none; color: var(--text); min-width: 0; }
+.tool-link strong { color: var(--accent); font-size: 1.05rem; }
+.tool-host { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

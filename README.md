@@ -110,17 +110,28 @@ since a removed card comes back on the next run.
 
 ## Admin panel
 
-[`/admin/`](https://patmendus.com/admin/) edits `data/projects.json` in the browser:
-show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
-A card whose summary syncs from a README shows its summary and description read-only; untick
-"Keep the summary in sync with the project's README" to write them by hand instead.
-Publishing makes one commit to `main` through the GitHub API, which redeploys the site.
+[`/admin/`](https://patmendus.com/admin/) has three tabs:
 
-There is no server and no secret in this repo. Sign in with your own
-[fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to this
-repository with **Contents: Read and write**. The token is kept only in that browser
+- **Private tools**: links to Pat's own tools (personal finance apps and the like), grouped and editable. They are
+  stored in `tools.json` in the **private** repo `mendus59/admin-private`, never in this public repo, so only a token
+  with access to that repo can read them. The page refuses to use `admin-private` if it is ever made public.
+  Each entry is `{ "name", "url", "group"?, "note"? }`; add one with "Add tool" (https links only).
+- **Featured**: pick exactly three visible projects (and their order) for the large cards at the top of the
+  projects page. Publishing is blocked until three are picked, hiding a project unfeatures it, and the public page
+  shows at most three whatever the JSON says.
+- **All projects**: show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
+  A card whose summary syncs from a README shows its summary and description read-only; untick
+  "Keep the summary in sync with the project's README" to write them by hand instead.
+
+Publishing project changes makes one commit to `main` through the GitHub API, which redeploys the site.
+
+There is no server and no secret in this repo, and the page itself grants nothing: GitHub enforces who can read
+the private tools and who can commit to the site. Sign in with your own
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to this repository and
+`admin-private`, with **Contents: Read and write**. The token is kept only in that browser
 (for the tab, or until you sign out if you tick "Remember on this device").
 Hidden projects are still in the public JSON file, so don't put anything secret in one.
+A private tool's link only hides where it is; the tool itself still needs its own sign-in.
 
 ## Run locally
 

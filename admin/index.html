@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.github.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../">
-  <title>Projects admin</title>
+  <title>Admin</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
@@ -16,8 +16,14 @@
 <body>
   <header class="site-header admin-header">
     <div class="wrap">
-      <h1>Projects admin</h1>
-      <p class="tagline">Show, hide, add, edit and remove the projects on <a href="./">the public page</a>.</p>
+      <h1>Admin</h1>
+      <p class="tagline">Private tools, featured apps and the project list for <a href="./">the public site</a>.</p>
+      <nav id="tabs" class="admin-tabs" aria-label="Admin sections" hidden>
+        <a href="admin/#tools" data-view="tools">Private tools</a>
+        <a href="admin/#featured" data-view="featured">Featured</a>
+        <a href="admin/#projects" data-view="list">All projects</a>
+        <button id="signout" class="btn btn-sm" type="button">Sign out</button>
+      </nav>
     </div>
   </header>
 
@@ -25,40 +31,87 @@
     <!-- Sign in -->
     <section id="signin" class="panel" hidden>
       <h2>Sign in with a GitHub token</h2>
-      <p>Changes are saved as commits to <code>data/projects.json</code> in
-        <a href="https://github.com/mendus59/mendus59.github.io">mendus59/mendus59.github.io</a>, which redeploys the site.
+      <p>This page holds no data of its own. Everything it shows or changes is read from and written to GitHub with your
+        token, so GitHub decides who gets in: a token from any other account can't read the private tools or change the site.
         The token stays in this browser and is only sent to <code>api.github.com</code>.</p>
       <ol class="steps">
         <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → new fine-grained token</a>.</li>
-        <li>Repository access: <em>Only select repositories</em> → <code>mendus59.github.io</code>.</li>
+        <li>Repository access: <em>Only select repositories</em> → <code>mendus59.github.io</code> and <code>admin-private</code>.</li>
         <li>Permissions: <em>Contents</em> → <em>Read and write</em>. Nothing else.</li>
         <li>Generate it and paste it below.</li>
       </ol>
       <form id="signin-form" class="stack-form">
         <label>Token <input id="token" type="password" autocomplete="off" spellcheck="false" required placeholder="github_pat_…"></label>
         <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
-        <div class="row"><button class="btn btn-primary" type="submit">Sign in</button></div>
+        <div class="btn-row"><button class="btn btn-primary" type="submit">Sign in</button></div>
         <p id="signin-error" class="error" role="alert"></p>
       </form>
+    </section>
+
+    <!-- Private tools (stored in the private repo) -->
+    <section id="tools" hidden>
+      <div class="toolbar">
+        <p id="tools-status" class="muted" role="status"></p>
+        <div class="btn-row">
+          <button id="tool-add" class="btn" type="button">Add tool</button>
+        </div>
+      </div>
+      <div id="tools-setup" class="panel" hidden>
+        <h2>Set up the private tools list</h2>
+        <p>The links live in <code>tools.json</code> in a private repository, so they never appear in this public site's code.</p>
+        <ol class="steps">
+          <li><a href="https://github.com/new?name=admin-private&amp;visibility=private&amp;description=Private+data+for+the+patmendus.com+admin" target="_blank" rel="noopener">Create a private repository named <code>admin-private</code></a>. Leave it empty or tick "Add a README".</li>
+          <li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">your fine-grained tokens</a>, edit the admin token, and add <code>admin-private</code> under Repository access (Contents: Read and write).</li>
+          <li><button id="tools-retry" class="btn btn-sm" type="button">Check again</button></li>
+        </ol>
+        <p id="tools-setup-detail" class="muted note"></p>
+      </div>
+      <div id="tool-groups"></div>
+      <form id="tool-form" class="panel stack-form" novalidate hidden>
+        <h2 id="tool-form-title">Add tool</h2>
+        <label>Name <input name="name" required placeholder="Contract Income Target"></label>
+        <label>Address <input name="url" type="url" required placeholder="https://…"></label>
+        <label>Group <small class="muted">tools with the same group are listed together</small>
+          <input name="group" list="tool-group-names" placeholder="Personal finance"></label>
+        <datalist id="tool-group-names"></datalist>
+        <label>Note <small class="muted">optional, one line</small><input name="note"></label>
+        <p id="tool-error" class="error" role="alert"></p>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="submit">Save</button>
+          <button id="tool-cancel" class="btn" type="button">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Featured picker -->
+    <section id="featured" hidden>
+      <div class="toolbar">
+        <p id="featured-status" class="muted" role="status"></p>
+      </div>
+      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="./">the projects page</a>, in the order listed here, and stay in their category below too.</p>
+      <ol id="featured-picks" class="rows"></ol>
+      <h2 class="preview-label muted">Everything else that's visible</h2>
+      <ol id="featured-rows" class="rows"></ol>
     </section>
 
     <!-- Project list -->
     <section id="list" hidden>
       <div class="toolbar">
         <p id="status" class="muted" role="status"></p>
-        <div class="row">
+        <div class="btn-row">
           <button id="add" class="btn" type="button">Add project</button>
           <button id="reload" class="btn" type="button">Reload</button>
-          <button id="signout" class="btn" type="button">Sign out</button>
         </div>
       </div>
       <ol id="rows" class="rows"></ol>
-      <div id="publish-bar" class="publish-bar" hidden>
-        <input id="commit-msg" type="text" aria-label="Commit message" placeholder="Describe the change (optional)">
-        <button id="discard" class="btn" type="button">Discard</button>
-        <button id="publish" class="btn btn-primary" type="button">Publish changes</button>
-      </div>
     </section>
+
+    <div id="publish-bar" class="publish-bar" hidden>
+      <p id="publish-error" class="error" role="alert"></p>
+      <input id="commit-msg" type="text" aria-label="Commit message" placeholder="Describe the change (optional)">
+      <button id="discard" class="btn" type="button">Discard</button>
+      <button id="publish" class="btn btn-primary" type="button">Publish changes</button>
+    </div>
 
     <!-- Editor -->
     <section id="editor" hidden>
@@ -95,10 +148,10 @@
               downloads whose file has moved. It never removes a link.</p>
           </fieldset>
           <label class="check"><input name="hidden" type="checkbox"> Hidden from the public page</label>
-          <label class="check"><input name="featured" type="checkbox"> Featured at the top of the public page</label>
+          <p class="muted note">Pick the three featured apps on the <a href="admin/#featured">Featured</a> tab.</p>
           <label class="check"><input name="private" type="checkbox"> Show a "Private" badge (don't add a source link)</label>
           <p id="edit-error" class="error" role="alert"></p>
-          <div class="row">
+          <div class="btn-row">
             <button class="btn btn-primary" type="submit">Done</button>
             <button id="cancel-edit" class="btn" type="button">Cancel</button>
           </div>
