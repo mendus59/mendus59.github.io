@@ -104,6 +104,21 @@ export function renderSettings(root, ctx) {
     <p class="error" role="alert" id="rolesMsg"></p>
   </form>
 
+  <div class="panel">
+    <h2>Joint deposits check</h2>
+    <p class="muted fin-sub">Money into your joint bank accounts in the last 90 days (and transfers out), and how the ledger counted each one. If a payment from ${esc(cfg.names.partner)} shows "Not counted", link their account and mark it Partner's under Accounts, or copy a word from its text into "Transfers with partner's account contain" above.</p>
+    ${
+      ctx.jointDeposits?.length
+        ? `<div class="fin-scroll"><table class="set-roles"><tr><th>Date</th><th>Amount</th><th>Text from the bank</th><th>Plaid category</th><th>Counted as</th></tr>${ctx.jointDeposits
+            .map(
+              (r) =>
+                `<tr><td>${esc(r.d)}</td><td>${r.amt < 0 ? "−" : "+"}$${Math.abs(r.amt).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>${esc(r.text)}<br><span class="muted">${esc(r.account)}</span></td><td class="muted">${esc(r.cat)}</td><td class="${r.counted === "Not counted" ? "neg" : ""}">${esc(r.counted)}</td></tr>`,
+            )
+            .join("")}</table></div>`
+        : `<p class="muted">Nothing yet. Mark at least one bank account as Joint under Accounts and save.</p>`
+    }
+  </div>
+
   <details class="panel">
     <summary>Back up or restore settings</summary>
     <p class="muted fin-sub">Your rules and account choices as JSON. Paste a copy back and press Restore.</p>
@@ -118,7 +133,10 @@ export function renderSettings(root, ctx) {
     msgEl.textContent = "Saving…";
     try {
       await ctx.save(next);
-      msgEl.textContent = ok;
+      // Saving redraws this tab; put the note on the redrawn form.
+      const el = root.querySelector(`#${msgEl.id}`) || msgEl;
+      el.className = "muted";
+      el.textContent = ok;
     } catch (err) {
       msgEl.className = "error";
       msgEl.textContent = err?.message || String(err);
