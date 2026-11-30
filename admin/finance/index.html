@@ -20,7 +20,9 @@
       <h1>Finance</h1>
       <p class="tagline">Contract income target, cash, savings and the household ledgers. <a href="admin/">Back to admin</a></p>
       <nav id="tabs" class="admin-tabs" aria-label="Finance sections" hidden>
-        <a href="admin/finance/#dashboard" data-view="dash">Dashboard</a>
+        <a href="admin/finance/#dashboard" data-view="dash">Contract target</a>
+        <a href="admin/finance/#spending" data-view="spending">Spending</a>
+        <a href="admin/finance/#accounts" data-view="accounts">Accounts</a>
         <a href="admin/finance/#update" data-view="update">Update numbers</a>
         <button id="signout" class="btn btn-sm" type="button">Sign out</button>
       </nav>
@@ -157,6 +159,9 @@
         </div>
       </div>
     </section>
+
+    <section id="spending" class="fin-grid" hidden></section>
+    <section id="accounts" class="fin-grid" hidden></section>
 
     <!-- Paste a new snapshot -->
     <section id="update" class="panel" hidden>

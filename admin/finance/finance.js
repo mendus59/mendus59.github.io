@@ -24,11 +24,12 @@
 // }
 
 import * as owner from "../owner.js";
+import { renderSpending, renderAccounts } from "./widgets.js";
 
 const $ = (id) => document.getElementById(id);
 const PREFS = "finance-prefs";
 
-const state = { user: null, snap: null, raw: "" };
+const state = { user: null, snap: null, raw: "", budgets: null };
 
 // ---------- formatting ----------
 
@@ -381,7 +382,7 @@ function claudeRequest() {
   return [
     "Using my linked financial accounts, build an updated snapshot for my finance dashboard with data through today.",
     "Keep exactly the same JSON structure and field names as the current snapshot below. Update every balance, the ledgers (add the new month when one starts), the category table, contributions, alerts, the pay forecast and the 'next' month. Keep the rules unless I've told you they changed, and set asOf to the time of the data.",
-    "If you find widgets I keep in my Personal Finance view that aren't covered, add them under 'sections' as tiles or tables.",
+    'Also fill these fields for the Spending and Accounts tabs (Plaid categories; spend = purchases + pending − refunds by purchase date, no transfers or card payments, loan payments count; income = only transactions tagged as income): spending: { months: [{ key: "YYYY-MM", spend, count, income }] for the last 12 months, categories: { "YYYY-MM": [{ cat, amount, count, subs: [{ n, amount }] }] }, merchants: { "YYYY-MM": [{ name, amount, count }] } (top 25), daily: { "YYYY-MM": [{ day, amount, cats: { "<cat>": amount } }] } (last 3 months) }, recurring: [{ name, amount, kind: "subscription" | "bill", freq, next: "YYYY-MM-DD" }], allAccounts: [{ name, institution, type: "checking" | "savings" | "credit" | "brokerage" | "retirement" | "loan", balance, balanceKind: "available" | "current" }], debts: [{ name, institution, balance, apr, minPayment, due }].',
     rules ? `Rules:\n${rules}` : "",
     "Reply with only the JSON in one ```json code block.",
     "Current snapshot:",
@@ -394,7 +395,7 @@ function claudeRequest() {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -404,14 +405,49 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  if (location.hash === "#update") {
+  const view = { "#update": "update", "#spending": "spending", "#accounts": "accounts" }[location.hash] || "dash";
+  if (view === "update") {
     $("importText").value = "";
     show("update");
+  } else if (view !== "dash") {
+    renderTab(view);
+    show(view);
   } else {
     render();
     show("dash");
   }
   window.scrollTo(0, 0);
+}
+
+// Spending and Accounts tabs keep their own options (per browser) and re-render on change.
+function renderTab(view) {
+  const key = `finance-${view}`;
+  let prefs = {};
+  try {
+    prefs = JSON.parse(localStorage.getItem(key)) || {};
+  } catch {}
+  const setPrefs = (p) => {
+    try {
+      localStorage.setItem(key, JSON.stringify({ ...prefs, ...p }));
+    } catch {}
+    prefs = { ...prefs, ...p };
+    draw();
+  };
+  const draw = () => {
+    const root = $(view);
+    if (!state.snap) {
+      root.innerHTML = `<div class="panel"><p>No numbers yet. Open <a href="admin/finance/#update">Update numbers</a> first.</p></div>`;
+      return;
+    }
+    if (view === "spending")
+      renderSpending(root, state.snap, state.budgets, prefs, setPrefs, async (b) => {
+        await owner.writeDoc("private", "finance_budgets", b);
+        state.budgets = b;
+        draw();
+      });
+    else renderAccounts(root, state.snap, prefs, setPrefs);
+  };
+  draw();
 }
 
 function gate(part) {
@@ -426,6 +462,7 @@ async function onUser(user) {
   gate("gate-loading");
   try {
     await loadSnapshot();
+    state.budgets = await owner.readDoc("private", "finance_budgets");
   } catch (err) {
     if (err?.code === "permission-denied") {
       $("gate-email").textContent = user.email ?? user.uid;
@@ -456,6 +493,16 @@ async function boot() {
   $("gate-signout").addEventListener("click", () => owner.signOutGoogle());
   $("signout").addEventListener("click", () => owner.signOutGoogle());
   window.addEventListener("hashchange", route);
+  let resizeTimer;
+  let lastW = window.innerWidth;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (window.innerWidth === lastW) return;
+      lastW = window.innerWidth;
+      if (state.user && !$("spending").hidden) renderTab("spending");
+    }, 200);
+  });
 
   for (const id of ["since", "spread"])
     $(id).addEventListener("change", () => {

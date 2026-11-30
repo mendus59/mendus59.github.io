@@ -130,9 +130,11 @@ sets them up the first time.
   `main` through the GitHub API, which redeploys the site.
 
 - **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): the contract income target, cash, savings and
-  household ledgers. The page holds no numbers. It reads one JSON snapshot from the owner-only doc `private/finance`
+  household ledgers, plus Spending (monthly spending, categories, merchants, calendar, cash flow, subscriptions, bills,
+  budget) and Accounts (accounts, investments, debt) tabs. The page holds no numbers. It reads one JSON snapshot from the owner-only doc `private/finance`
   (the previous one is kept in `private/finance_prev`); the format is documented at the top of
-  [`admin/finance/finance.js`](admin/finance/finance.js). "Update numbers" copies a request for Claude, which reads
+  [`admin/finance/finance.js`](admin/finance/finance.js) and [`widgets.js`](admin/finance/widgets.js). Budget limits
+  are edited on the page and saved to `private/finance_budgets`. "Update numbers" copies a request for Claude, which reads
   the owner's linked accounts and replies with a new snapshot to paste back. The existing `private/{doc}` rule
   already covers both docs.
 

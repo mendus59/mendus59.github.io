@@ -1,0 +1,514 @@
+// Spending and Accounts tabs of the finance dashboard. Everything is drawn from the snapshot (no numbers in this file).
+// Charts are plain SVG with one hover/focus tooltip; every value is also in a table or label.
+//
+// Snapshot fields these widgets read (all optional; a widget without data says so):
+//   spending: {
+//     months: [{ key: "YYYY-MM", spend, count, income }],          // spend = purchases + pending − refunds; no transfers
+//     categories: { "YYYY-MM": [{ cat, amount, count, subs: [{ n, amount }] }] },   // Plaid primary/detailed categories
+//     merchants:  { "YYYY-MM": [{ name, amount, count }] },
+//     daily:      { "YYYY-MM": [{ day, amount, cats: { "<cat>": amount } }] },
+//   },
+//   recurring: [{ name, amount, kind: "subscription" | "bill", freq: "monthly" | "annual" | "weekly" | …, next: "YYYY-MM-DD", cat? }],
+//   allAccounts: [{ name, institution, type: "checking" | "savings" | "credit" | "brokerage" | "retirement" | "loan", balance, balanceKind: "available" | "current" }],
+//   debts: [{ name, institution?, balance, apr?, minPayment?, due?: "YYYY-MM-DD" }]
+// Budget limits are not in the snapshot: they live in private/finance_budgets ({ limits: { "<cat>": amount } }).
+
+const money = (n) =>
+  (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money0 = (n) => (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n)).toLocaleString("en-US");
+const short = (n) => (Math.abs(n) >= 1000 ? `$${(n / 1000).toFixed(Math.abs(n) >= 10000 ? 0 : 1)}k` : money0(n));
+const sum = (a) => a.reduce((s, v) => s + v, 0);
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = (key, long = false) => {
+  const [y, m] = key.split("-").map(Number);
+  return long ? new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" }) : `${MON[m - 1]} ${String(y).slice(2)}`;
+};
+
+// ---------- tooltip ----------
+
+let tip;
+function tooltip() {
+  if (tip) return tip;
+  tip = document.createElement("div");
+  tip.className = "viz-tip";
+  tip.hidden = true;
+  document.body.append(tip);
+  const showFor = (el, x, y) => {
+    tip.replaceChildren();
+    const v = document.createElement("b");
+    v.textContent = el.dataset.v;
+    const l = document.createElement("span");
+    l.textContent = el.dataset.l;
+    tip.append(v, l);
+    tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    tip.style.left = `${Math.min(window.innerWidth - r.width - 8, Math.max(8, x - r.width / 2))}px`;
+    tip.style.top = `${Math.max(8, y - r.height - 12)}px`;
+  };
+  document.addEventListener("pointermove", (e) => {
+    const el = e.target.closest?.("[data-v]");
+    if (el) showFor(el, e.clientX, e.clientY);
+    else tip.hidden = true;
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = e.target.closest?.("[data-v]");
+    if (!el) return (tip.hidden = true);
+    const r = el.getBoundingClientRect();
+    showFor(el, r.left + r.width / 2, r.top);
+  });
+  document.addEventListener("focusout", () => (tip.hidden = true));
+  return tip;
+}
+const hit = (v, l) => `data-v="${esc(v)}" data-l="${esc(l)}" tabindex="0"`;
+
+// ---------- charts ----------
+
+// Vertical bars. series: [{ name, cls, values: [] }] (1 or 2 series, grouped). labels: x labels.
+function bars(el, labels, series, fmt, tipLabel) {
+  tooltip();
+  const W = Math.max(280, el.clientWidth || 600),
+    H = 200,
+    padL = 44,
+    padB = 22,
+    padT = 14;
+  const max = Math.max(1, ...series.flatMap((s) => s.values));
+  const nice = niceMax(max);
+  const plotW = W - padL - 4,
+    plotH = H - padB - padT;
+  const band = plotW / labels.length;
+  const gap = 2,
+    bw = Math.min(36, (band * 0.7) / series.length);
+  const y = (v) => padT + plotH - (v / nice) * plotH;
+  let g = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = (nice / 4) * i,
+      yy = y(v);
+    g += `<line class="viz-grid${i === 0 ? " viz-base" : ""}" x1="${padL}" x2="${W - 4}" y1="${yy}" y2="${yy}"/><text class="viz-tick" x="${padL - 6}" y="${yy + 4}" text-anchor="end">${esc(fmt.axis(v))}</text>`;
+  }
+  const step = Math.ceil(labels.length / Math.floor(plotW / 44));
+  labels.forEach((lab, i) => {
+    const cx = padL + band * i + band / 2;
+    if (i % step === 0) g += `<text class="viz-tick" x="${cx}" y="${H - 6}" text-anchor="middle">${esc(lab)}</text>`;
+    const groupW = series.length * bw + (series.length - 1) * gap;
+    series.forEach((s, k) => {
+      const v = s.values[i] ?? 0,
+        x = cx - groupW / 2 + k * (bw + gap),
+        top = y(Math.max(0, v)),
+        h = Math.max(0, padT + plotH - top);
+      const r = Math.min(4, bw / 2, h);
+      // Rounded data end, square at the baseline.
+      const d = h <= 0 ? "" : `M${x},${top + h}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${top + h}Z`;
+      g += `<g class="viz-hit" ${hit(fmt.value(v), tipLabel(i, s))}><rect x="${cx - band / 2}" y="${padT}" width="${band}" height="${plotH}" fill="transparent"/>${d ? `<path class="${s.cls}" d="${d}"/>` : ""}</g>`;
+    });
+  });
+  el.innerHTML = `<svg class="viz" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img">${g}</svg>`;
+}
+
+function niceMax(v) {
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 2, 4, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+// Horizontal bars inside a table: rows [{ label, value, extra: [cells], tip, onClick? }].
+function hbarRows(rows, fmt, cols) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return (
+    `<tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>` +
+    rows
+      .map((r) => {
+        const w = Math.max(0.5, (r.value / max) * 100);
+        return `<tr${r.key ? ` class="viz-click" data-key="${esc(r.key)}"` : ""}><td>${r.key ? `<button type="button" class="linkish" data-key="${esc(r.key)}">${esc(r.label)}</button>` : esc(r.label)}</td><td class="viz-barcell"><svg viewBox="0 0 100 10" preserveAspectRatio="none" class="viz-hbar"><rect class="s1" x="0" y="0" width="${w}" height="10" rx="1.5" ${hit(fmt(r.value), r.label)}/></svg></td>${cell(fmt(r.value))}${(r.extra || []).map((x) => cell(x)).join("")}</tr>`;
+      })
+      .join("")
+  );
+}
+const cell = (v, c) => `<td${c ? ` class="${c}"` : ""}>${v}</td>`;
+
+// ---------- data helpers ----------
+
+function spanKeys(months, endKey, span) {
+  const keys = months.map((m) => m.key);
+  const end = keys.indexOf(endKey);
+  if (end < 0) return [];
+  if (span === "ytd") return keys.slice(0, end + 1).filter((k) => k.slice(0, 4) === endKey.slice(0, 4));
+  return keys.slice(Math.max(0, end - +span + 1), end + 1);
+}
+
+function mergeBy(lists, key, fields) {
+  const map = new Map();
+  for (const list of lists)
+    for (const r of list || []) {
+      const cur = map.get(r[key]) || { [key]: r[key], ...Object.fromEntries(fields.map((f) => [f, 0])), subs: new Map() };
+      for (const f of fields) cur[f] += r[f] || 0;
+      for (const s of r.subs || []) cur.subs.set(s.n, (cur.subs.get(s.n) || 0) + s.amount);
+      map.set(r[key], cur);
+    }
+  return [...map.values()];
+}
+
+const opts = (list, val) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(val) ? " selected" : ""}>${esc(t)}</option>`).join("");
+const noData = (what) => `<p class="muted">No ${what} in this snapshot yet. The next "Update numbers" from Claude fills it in.</p>`;
+
+// ---------- Spending tab ----------
+
+export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets) {
+  const sp = snap.spending;
+  if (!sp?.months?.length) {
+    root.innerHTML = `<div class="panel">${noData("spending data")}</div>`;
+    return;
+  }
+  const months = sp.months;
+  const P = {
+    month: months.at(-1).key,
+    span: "1",
+    spendMode: "amount",
+    catShare: "spend",
+    catSort: "amount",
+    catTop: "all",
+    merSort: "amount",
+    merTop: "10",
+    merMin: 0,
+    calCat: "",
+    flowSpan: "6",
+    subFreq: "all",
+    billDays: "30",
+    openCat: "",
+    ...prefs,
+  };
+  if (!months.some((m) => m.key === P.month)) P.month = months.at(-1).key;
+  const keys = spanKeys(months, P.month, P.span);
+  const spanTxt = keys.length > 1 ? `${monthName(keys[0], true)} – ${monthName(keys.at(-1), true)}` : monthName(P.month, true);
+  const mObj = (k) => months.find((m) => m.key === k) || {};
+  const spendTotal = sum(keys.map((k) => mObj(k).spend || 0));
+  const incomeTotal = sum(keys.map((k) => mObj(k).income || 0));
+
+  const cats = mergeBy(keys.map((k) => sp.categories?.[k]), "cat", ["amount", "count"]);
+  const catNames = [...new Set(Object.values(sp.categories || {}).flat().map((c) => c.cat))].sort();
+
+  root.innerHTML = `
+  <div class="panel viz-filters">
+    <label>Month <select data-p="month">${opts([...months].reverse().map((m) => [m.key, monthName(m.key, true)]), P.month)}</select></label>
+    <label>Span <select data-p="span">${opts([["1", "That month"], ["3", "3 months"], ["6", "6 months"], ["12", "12 months"], ["ytd", "Year to date"]], P.span)}</select></label>
+    <p class="muted fin-sub">Categories, merchants and budget cover <b>${esc(spanTxt)}</b>.</p>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Spending</h2>
+      <select data-p="spendMode" aria-label="Show">${opts([["amount", "Dollars"], ["count", "Transactions"]], P.spendMode)}</select></div>
+    <div class="fin-big">${P.spendMode === "count" ? (mObj(P.month).count ?? 0).toLocaleString() : money(mObj(P.month).spend || 0)}</div>
+    <p class="muted fin-sub">${esc(monthName(P.month, true))}${P.spendMode === "count" ? " transactions" : ""} · last 12 months below</p>
+    <div class="viz-box" id="vSpend"></div>
+    <p class="fin-note">Purchases and pending charges, minus refunds, by purchase date. Transfers and credit card payments are left out; loan payments count.</p>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Categories</h2>
+      <div class="viz-opts">
+        <select data-p="catShare" aria-label="Share of">${opts([["spend", "Share of spending"], ["income", "Share of income"]], P.catShare)}</select>
+        <select data-p="catSort" aria-label="Sort">${opts([["amount", "Largest first"], ["name", "A–Z"]], P.catSort)}</select>
+        <select data-p="catTop" aria-label="Show">${opts([["all", "All"], ["5", "Top 5"], ["10", "Top 10"]], P.catTop)}</select>
+      </div></div>
+    ${cats.length ? `<div class="fin-scroll"><table class="viz-tbl" id="catTbl2"></table></div><div id="catSubs"></div>` : noData("category data")}
+    <p class="fin-note">Plaid's main categories. Select one to see its subcategories. A charge Plaid mislabels is counted under that label.</p>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Top merchants</h2>
+      <div class="viz-opts">
+        <select data-p="merSort" aria-label="Sort">${opts([["amount", "Most spent"], ["count", "Most visits"], ["name", "A–Z"]], P.merSort)}</select>
+        <select data-p="merTop" aria-label="Show">${opts([["10", "Top 10"], ["25", "Top 25"], ["all", "All"]], P.merTop)}</select>
+        <label class="viz-inline">Min $ <input data-p="merMin" type="number" min="0" step="10" value="${+P.merMin || 0}" inputmode="decimal"></label>
+      </div></div>
+    <div class="fin-scroll"><table class="viz-tbl" id="merTbl"></table></div>
+    <p class="fin-note">When Plaid has no merchant name, the full transaction text is used, so one store can appear more than once.</p>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Calendar · ${esc(monthName(P.month, true))}</h2>
+      <select data-p="calCat" aria-label="Category">${opts([["", "All categories"], ...catNames.map((c) => [c, c])], P.calCat)}</select></div>
+    <div id="cal"></div>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Cash flow</h2>
+      <select data-p="flowSpan" aria-label="Trend">${opts([["3", "3 months"], ["6", "6 months"], ["12", "12 months"]], P.flowSpan)}</select></div>
+    <div id="flow"></div>
+  </div>
+
+  <div class="fin-two fin-two-flush">
+    <div class="panel">
+      <div class="viz-head"><h2 class="fin-h">Subscriptions</h2>
+        <select data-p="subFreq" aria-label="Frequency">${opts([["all", "All"], ["monthly", "Monthly"], ["annual", "Annual"]], P.subFreq)}</select></div>
+      <div id="subs"></div>
+    </div>
+    <div class="panel">
+      <div class="viz-head"><h2 class="fin-h">Bills</h2>
+        <select data-p="billDays" aria-label="Due within">${opts([["7", "Due in 7 days"], ["14", "Due in 14 days"], ["30", "Due in 30 days"]], P.billDays)}</select></div>
+      <div id="bills"></div>
+    </div>
+  </div>
+  <p class="fin-note">Subscriptions and bills are inferred from charges that repeat over more than 30 days. Upcoming dates are projections, not statements from the biller.</p>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Budget · ${esc(spanTxt)}</h2>
+      <button type="button" class="btn btn-sm" id="editBudget">Edit limits</button></div>
+    <div id="budget"></div>
+    <form id="budgetForm" class="stack-form" hidden></form>
+  </div>`;
+
+  const $ = (sel) => root.querySelector(sel);
+
+  // Spending: 12 months
+  const last12 = months.slice(-12);
+  const isCount = P.spendMode === "count";
+  bars(
+    $("#vSpend"),
+    last12.map((m) => MON[+m.key.slice(5) - 1]),
+    [{ name: "Spending", cls: "s1", values: last12.map((m) => (isCount ? m.count || 0 : m.spend || 0)) }],
+    isCount ? { axis: (v) => String(Math.round(v)), value: (v) => `${v} transactions` } : { axis: short, value: money },
+    (i) => monthName(last12[i].key, true),
+  );
+
+  // Categories
+  if (cats.length) {
+    const base = P.catShare === "income" ? incomeTotal : spendTotal;
+    let list = [...cats].sort((a, b) => (P.catSort === "name" ? a.cat.localeCompare(b.cat) : b.amount - a.amount));
+    if (P.catTop !== "all") list = list.slice(0, +P.catTop);
+    $("#catTbl2").innerHTML = hbarRows(
+      list.map((c) => ({
+        key: c.cat,
+        label: c.cat,
+        value: c.amount,
+        extra: [base ? `${((c.amount / base) * 100).toFixed(1)}%` : "—", String(c.count || "")],
+      })),
+      money,
+      ["Category", "", "Spent", P.catShare === "income" ? "% of income" : "% of spending", "Count"],
+    );
+    const open = cats.find((c) => c.cat === P.openCat);
+    if (open) {
+      const subs = [...open.subs.entries()].map(([n, a]) => ({ label: n || "Other (no subcategory)", value: a })).sort((a, b) => b.value - a.value);
+      $("#catSubs").innerHTML = `<h3>${esc(open.cat)} <button type="button" class="btn btn-sm" data-close>Close</button></h3><div class="fin-scroll"><table class="viz-tbl">${hbarRows(subs, money, ["Subcategory", "", "Spent"])}</table></div>`;
+      $("#catSubs [data-close]").onclick = () => setPrefs({ openCat: "" });
+    }
+    root.querySelectorAll("#catTbl2 button[data-key]").forEach((b) => (b.onclick = () => setPrefs({ openCat: b.dataset.key === P.openCat ? "" : b.dataset.key })));
+  }
+
+  // Merchants
+  const mers = mergeBy(keys.map((k) => sp.merchants?.[k]), "name", ["amount", "count"]).filter((m) => m.amount >= (+P.merMin || 0));
+  if (!sp.merchants) $("#merTbl").outerHTML = noData("merchant data");
+  else {
+    let list = mers.sort((a, b) => (P.merSort === "name" ? a.name.localeCompare(b.name) : P.merSort === "count" ? b.count - a.count : b.amount - a.amount));
+    if (P.merTop !== "all") list = list.slice(0, +P.merTop);
+    $("#merTbl").innerHTML = list.length
+      ? hbarRows(list.map((m) => ({ label: m.name, value: m.amount, extra: [String(m.count || "")] })), money, ["Merchant", "", "Spent", "Count"])
+      : `<tr><td class="muted">No merchants at or above that amount.</td></tr>`;
+  }
+
+  // Calendar
+  const days = sp.daily?.[P.month];
+  if (!days) $("#cal").innerHTML = noData(`daily spending for ${monthName(P.month, true)}`);
+  else {
+    const [yy, mm] = P.month.split("-").map(Number);
+    const first = new Date(yy, mm - 1, 1).getDay(),
+      nDays = new Date(yy, mm, 0).getDate();
+    const val = (d) => {
+      const r = days.find((x) => x.day === d);
+      return !r ? 0 : P.calCat ? r.cats?.[P.calCat] || 0 : r.amount || 0;
+    };
+    const vals = Array.from({ length: nDays }, (_, i) => val(i + 1));
+    const max = Math.max(1, ...vals);
+    const q = (v) => (v <= 0 ? 0 : Math.min(5, Math.ceil((v / max) * 5)));
+    let html = ["S", "M", "T", "W", "T", "F", "S"].map((d) => `<div class="cal-dow">${d}</div>`).join("");
+    html += `<div class="cal-blank"></div>`.repeat(first);
+    vals.forEach((v, i) => {
+      html += `<div class="cal-day q${q(v)}" ${hit(money(v), `${MON[mm - 1]} ${i + 1}${P.calCat ? ` · ${P.calCat}` : ""}`)}><span>${i + 1}</span><small>${v > 0 ? short(v) : ""}</small></div>`;
+    });
+    const top = vals.map((v, i) => [v, i + 1]).sort((a, b) => b[0] - a[0]).slice(0, 3).filter((x) => x[0] > 0);
+    $("#cal").innerHTML = `<div class="cal">${html}</div><div class="cal-legend"><span>Less</span>${[0, 1, 2, 3, 4, 5].map((k) => `<i class="cal-day q${k}"></i>`).join("")}<span>More</span></div>
+      <p class="fin-note">Total ${money(sum(vals))}${top.length ? ` · heaviest days: ${top.map(([v, d]) => `${MON[mm - 1]} ${d} (${money(v)})`).join(", ")}` : ""}</p>`;
+  }
+
+  // Cash flow
+  const fk = months.slice(-+P.flowSpan);
+  const inc = sum(fk.map((m) => m.income || 0)),
+    out = sum(fk.map((m) => m.spend || 0));
+  const rate = inc ? (inc - out) / inc : null;
+  $("#flow").innerHTML = `<div class="fin-tiles">
+      <div class="fin-tile"><b>${money(inc)}</b><span>Income, ${fk.length} months</span></div>
+      <div class="fin-tile"><b>${money(out)}</b><span>Spending, ${fk.length} months</span></div>
+      <div class="fin-tile"><b>${rate === null ? "—" : `${(rate * 100).toFixed(1)}%`}</b><span>Savings rate</span></div>
+    </div>
+    <div class="viz-legend"><span><i class="key s1"></i>Income</span><span><i class="key s2"></i>Spending</span></div>
+    <div class="viz-box" id="vFlow"></div>
+    <div class="fin-scroll"><table class="viz-tbl"><tr><th>Month</th><th>Income</th><th>Spending</th><th>Net</th><th>Savings rate</th></tr>${fk
+      .map((m) => {
+        const n = (m.income || 0) - (m.spend || 0);
+        return `<tr><td>${esc(monthName(m.key, true))}</td>${cell(money(m.income || 0))}${cell(money(m.spend || 0))}${cell((n > 0 ? "+" : "") + money(n), n < 0 ? "neg" : "pos")}${cell(m.income ? `${((n / m.income) * 100).toFixed(1)}%` : "—")}</tr>`;
+      })
+      .join("")}</table></div>
+    <p class="fin-note">Income is only what Plaid tags as income, such as payroll; refunds and transfers in don't count. Pay that lands at a bank that doesn't send transactions isn't included.</p>`;
+  bars(
+    $("#vFlow"),
+    fk.map((m) => MON[+m.key.slice(5) - 1]),
+    [
+      { name: "Income", cls: "s1", values: fk.map((m) => m.income || 0) },
+      { name: "Spending", cls: "s2", values: fk.map((m) => m.spend || 0) },
+    ],
+    { axis: short, value: money },
+    (i, s) => `${s.name} · ${monthName(fk[i].key, true)}`,
+  );
+
+  // Subscriptions & bills
+  const rec = snap.recurring;
+  const subs = (rec || []).filter((r) => r.kind === "subscription" && (P.subFreq === "all" || r.freq === P.subFreq));
+  const monthlyCost = (r) => (r.freq === "annual" ? r.amount / 12 : r.freq === "weekly" ? (r.amount * 52) / 12 : r.amount);
+  $("#subs").innerHTML = !rec
+    ? noData("recurring charges")
+    : subs.length
+      ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Amount</th><th>How often</th><th>Next</th></tr>${subs
+          .sort((a, b) => b.amount - a.amount)
+          .map((r) => `<tr><td>${esc(r.name)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
+          .join("")}</table></div><p class="fin-note">About ${money(sum(subs.map(monthlyCost)))} a month.</p>`
+      : `<p class="muted">None found.</p>`;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const within = (d) => {
+    if (!d) return false;
+    const t = new Date(`${d}T00:00:00`);
+    return t >= today && (t - today) / 864e5 <= +P.billDays;
+  };
+  const bills = (rec || []).filter((r) => r.kind === "bill" && within(r.next)).sort((a, b) => a.next.localeCompare(b.next));
+  $("#bills").innerHTML = !rec
+    ? noData("recurring charges")
+    : bills.length
+      ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Due</th><th>Amount</th></tr>${bills
+          .map((r) => `<tr><td>${esc(r.name)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`)
+          .join("")}<tr class="tot"><td>Total</td><td></td>${cell(money(sum(bills.map((b) => b.amount))))}</tr></table></div>`
+      : `<p class="muted">Nothing expected in the next ${P.billDays} days.</p>`;
+
+  // Budget
+  const limits = budgets?.limits || {};
+  const nMonths = keys.length || 1;
+  const bRows = Object.entries(limits)
+    .filter(([, l]) => l > 0)
+    .map(([cat, l]) => {
+      const spent = cats.find((c) => c.cat === cat)?.amount || 0;
+      return { cat, limit: l * nMonths, spent };
+    });
+  $("#budget").innerHTML = bRows.length
+    ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Category</th><th></th><th>Spent</th><th>Limit</th><th>Left</th></tr>${bRows
+        .map((b) => {
+          const pct = Math.min(100, (b.spent / b.limit) * 100),
+            left = b.limit - b.spent,
+            over = left < 0;
+          return `<tr><td>${esc(b.cat)}</td><td class="viz-barcell"><svg viewBox="0 0 100 10" preserveAspectRatio="none" class="viz-hbar viz-track"><rect class="track" width="100" height="10" rx="1.5"/><rect class="${over ? "over" : pct > 85 ? "near" : "s1"}" width="${Math.max(0.5, pct)}" height="10" rx="1.5" ${hit(`${money(b.spent)} of ${money(b.limit)}`, b.cat)}/></svg></td>${cell(money(b.spent))}${cell(money(b.limit))}${cell(over ? `${money(-left)} over` : money(left), over ? "neg" : "")}</tr>`;
+        })
+        .join("")}</table></div>${nMonths > 1 ? `<p class="fin-note">Monthly limits × ${nMonths} months.</p>` : ""}`
+    : `<p class="muted">No limits set yet. Use "Edit limits" to add monthly limits by category.</p>`;
+  const form = $("#budgetForm");
+  $("#editBudget").onclick = () => {
+    form.hidden = !form.hidden;
+    if (form.hidden) return;
+    const all = [...new Set([...catNames, ...Object.keys(limits)])].sort();
+    form.innerHTML = `<p class="muted fin-sub">Monthly limit per category. Leave blank for no limit. Saved to your private Firebase data.</p>
+      <div class="budget-grid">${all.map((c) => `<label>${esc(c)}<input type="number" min="0" step="10" inputmode="decimal" name="${esc(c)}" value="${limits[c] ?? ""}"></label>`).join("")}</div>
+      <div class="btn-row"><button class="btn btn-primary" type="submit">Save limits</button><button class="btn" type="button" data-cancel>Cancel</button></div><p class="error" role="alert"></p>`;
+    form.querySelector("[data-cancel]").onclick = () => (form.hidden = true);
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const next = {};
+    for (const inp of form.querySelectorAll("input")) if (inp.value !== "" && +inp.value > 0) next[inp.name] = +inp.value;
+    try {
+      await saveBudgets({ limits: next });
+    } catch (err) {
+      form.querySelector(".error").textContent = err?.message || String(err);
+    }
+  };
+
+  // Filters
+  root.querySelectorAll("[data-p]").forEach((el) =>
+    el.addEventListener("change", () => setPrefs({ [el.dataset.p]: el.type === "number" ? +el.value : el.value })),
+  );
+}
+
+function fmtDate(d) {
+  if (!d) return "—";
+  const t = new Date(`${d}T00:00:00`);
+  return isNaN(t) ? d : t.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+// ---------- Accounts tab ----------
+
+const TYPE_ORDER = ["checking", "savings", "credit", "brokerage", "retirement", "loan"];
+const TYPE_NAME = { checking: "Checking", savings: "Savings", credit: "Credit cards", brokerage: "Brokerage", retirement: "Retirement", loan: "Loans" };
+
+export function renderAccounts(root, snap, prefs, setPrefs) {
+  const P = { acctGroup: "type", acctSort: "balance", ...prefs };
+  const accts = snap.allAccounts;
+  const debts = snap.debts;
+  let acctHtml = noData("account list");
+  if (accts?.length) {
+    const groupKey = (a) => (P.acctGroup === "institution" ? a.institution || "Other" : a.type || "other");
+    const groups = new Map();
+    for (const a of accts) (groups.get(groupKey(a)) || groups.set(groupKey(a), []).get(groupKey(a))).push(a);
+    const order = [...groups.keys()].sort((a, b) =>
+      P.acctGroup === "type" ? (TYPE_ORDER.indexOf(a) + 99) % 99 - (TYPE_ORDER.indexOf(b) + 99) % 99 : a.localeCompare(b),
+    );
+    acctHtml = `<div class="fin-scroll"><table class="viz-tbl">${order
+      .map((g) => {
+        const list = groups.get(g).sort((a, b) => (P.acctSort === "name" ? a.name.localeCompare(b.name) : Math.abs(b.balance) - Math.abs(a.balance)));
+        return `<tr class="sec"><td colspan="3" class="acct-span">${esc(P.acctGroup === "type" ? TYPE_NAME[g] || g : g)}</td><td>${money(sum(list.map((a) => a.balance)))}</td></tr>${list
+          .map(
+            (a) =>
+              `<tr><td>${esc(a.name)}</td><td class="muted acct-meta">${esc(P.acctGroup === "type" ? a.institution || "" : TYPE_NAME[a.type] || a.type || "")}</td><td class="muted acct-meta">${esc(a.balanceKind || "")}</td>${cell(money(a.balance))}</tr>`,
+          )
+          .join("")}`;
+      })
+      .join("")}</table></div>`;
+  }
+
+  // Investments: brokerage and retirement accounts (or the target tab's grouped list).
+  const inv = accts?.filter((a) => a.type === "brokerage" || a.type === "retirement");
+  const invList = inv?.length ? inv : (snap.investments?.groups || []).flatMap((g) => g.accounts.map((a) => ({ ...a, institution: g.name })));
+  const invTotal = sum(invList.map((a) => a.balance));
+
+  root.innerHTML = `
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Accounts</h2>
+      <div class="viz-opts">
+        <select data-p="acctGroup" aria-label="Group by">${opts([["type", "By type"], ["institution", "By institution"]], P.acctGroup)}</select>
+        <select data-p="acctSort" aria-label="Sort">${opts([["balance", "Largest first"], ["name", "A–Z"]], P.acctSort)}</select>
+      </div></div>
+    ${acctHtml}
+    <p class="fin-note">Bank accounts show the available balance (after pending activity); others show the current balance, which for a credit card is what you owe. Brokerage cash-management accounts may be filed under savings.</p>
+  </div>
+
+  <div class="panel">
+    <h2 class="fin-h">Investments</h2>
+    ${invList.length ? `<div class="fin-big">${money(invTotal)}</div><div class="fin-scroll"><table class="viz-tbl">${hbarRows(
+      invList.sort((a, b) => b.balance - a.balance).map((a) => ({ label: a.name, value: a.balance, extra: [esc(a.institution || "")] })),
+      money,
+      ["Account", "", "Balance", ""],
+    )}</table></div><p class="fin-note">Read from holdings, so accounts appear even when they send no transactions.</p>` : noData("investment balances")}
+  </div>
+
+  <div class="panel">
+    <h2 class="fin-h">Debt</h2>
+    ${
+      debts?.length
+        ? `<div class="fin-big">${money(sum(debts.map((d) => d.balance)))}</div><div class="fin-scroll"><table class="viz-tbl"><tr><th>Account</th><th>Owed</th><th>APR</th><th>Minimum</th><th>Due</th></tr>${debts
+            .sort((a, b) => b.balance - a.balance)
+            .map(
+              (d) =>
+                `<tr><td>${esc(d.name)}${d.institution ? ` <span class="muted">· ${esc(d.institution)}</span>` : ""}</td>${cell(money(d.balance))}${cell(d.apr != null ? `${d.apr}%` : "—")}${cell(d.minPayment != null ? money(d.minPayment) : "—")}${cell(esc(fmtDate(d.due)))}</tr>`,
+            )
+            .join("")}</table></div><p class="fin-note">Rates, minimums and due dates appear when the lender provides them.</p>`
+        : noData("debt details")
+    }
+  </div>`;
+  root.querySelectorAll("[data-p]").forEach((el) => el.addEventListener("change", () => setPrefs({ [el.dataset.p]: el.value })));
+}
