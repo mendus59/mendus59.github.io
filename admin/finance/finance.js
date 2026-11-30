@@ -3,12 +3,12 @@
 // admin/firestore.rules lets only the owner's Google account read or write. "Update numbers" asks Claude (with the
 // owner's linked accounts) for a new snapshot and saves it; the old one is kept at private/finance_prev.
 //
-// Snapshot format (version 1). Money is plain numbers; month labels ("Jul") just need to match across lists.
+// Snapshot format (version 1). Money is plain numbers; month labels (like "Jan") just need to match across lists.
 // {
-//   version: 1, asOf: "Nov 30, 2026 · 11:34 AM PT", rate: 55, owed: 2500,
+//   version: 1, asOf: "<date and time of the data>", rate: <hourly contract rate>, owed: <monthly joint contribution each>,
 //   names: { you, partner, partnerShort, employer },
 //   alerts: [{ title, text, level: "warn" | "info" }],
-//   avgMonths: ["Jul", …], carrySince: "Jul",
+//   avgMonths: ["<month>", …], carrySince: "<month>",
 //   personal: [{ m, pay, contract, other, spend, toJoint }],
 //   joint: [{ m, you, partner, other, spend }],
 //   next: { label, pay, other, toJoint, note },
