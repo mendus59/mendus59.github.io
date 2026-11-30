@@ -270,6 +270,15 @@ async function sync() {
   await writeJson("private/fin_accounts", accounts);
   await writeJson("private/fin_debts", debts);
   await writeJson("private/fin_index", { months, syncedAt: new Date().toISOString() });
+
+  // Daily balances for the net worth history: { "YYYY-MM-DD": { accountId: balance } }, about three years kept.
+  const history = (await readJson("private/fin_balances")) || {};
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  history[day] = Object.fromEntries(
+    accounts.filter((a) => !a.stale).map((a) => [a.id, a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0)]),
+  );
+  for (const d of Object.keys(history).sort().slice(0, -1100)) delete history[d];
+  await writeJson("private/fin_balances", history);
 }
 
 // ---------- run ----------

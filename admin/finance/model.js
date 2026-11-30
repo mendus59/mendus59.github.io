@@ -2,6 +2,8 @@
 // (private/finance_config) into the snapshot the dashboard draws. Runs in the browser, so a rule change shows at once.
 // No numbers live in this file: the defaults below are placeholders until the owner saves Settings.
 
+import { estimateManual, netWorth, isDebtKind } from "./networth.js";
+
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
   owed: 0, // each person's monthly joint contribution
@@ -26,6 +28,7 @@ export const DEFAULT_CONFIG = {
   oneOffs: [], // [{ month: "YYYY-MM", match: "text" }] left out of the category projection
   notSpending: ["TRANSFER_IN", "TRANSFER_OUT", "INCOME", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"], // Plaid categories
   spendingScope: "household", // household (personal + joint) | personal | joint | all
+  manual: [], // accounts Plaid can't reach: [{ id, name, institution?, kind, balance, asOf, apr?, payment?, paymentsLeft?, dueDay?, match? }]
 };
 
 export function withDefaults(cfg) {
@@ -426,6 +429,24 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     if ((a.type === "credit" || a.type === "loan") && !debts.some((d) => d.name === accountLabel(a, cfg)) && (a.current ?? 0) > 0)
       debts.push({ name: accountLabel(a, cfg), institution: a.institution, balance: r2(a.current) });
 
+  // ---- manual accounts and net worth ----
+  const manualAccounts = (cfg.manual || []).map((m) => estimateManual(m, txs, today));
+  const MANUAL_TYPE = { loan: "loan", credit: "credit", cash: "savings", investment: "brokerage", retirement: "retirement", property: "other", other: "other" };
+  for (const m of manualAccounts) {
+    allAccounts.push({ id: m.id, name: m.name, institution: m.institution || "Manual", type: MANUAL_TYPE[m.kind] || "other", balance: isDebtKind(m.kind) ? m.estBalance : r2(+m.balance || 0), balanceKind: "manual" });
+    if (isDebtKind(m.kind))
+      debts.push({ name: m.name, institution: m.institution || "Manual", balance: m.estBalance, apr: m.apr === "" ? null : m.apr, minPayment: m.paymentAmount || null, due: m.next, left: m.left, payoff: m.payoff });
+  }
+  const nw = netWorth({
+    accounts: raw.accounts.filter((a) => !["ignore", "partner"].includes(roleOf(a, cfg))),
+    manual: manualAccounts,
+    balances: raw.balances || {},
+    txs,
+    accountType,
+    label: (a) => accountLabel(a, cfg),
+    today,
+  });
+
   // ---- Settings check: recent money into (and transfers out of) joint bank accounts, and how each was counted ----
   const since90 = cfg.checkSince === "ledger" ? `${firstKey}-01` : new Date(now.getTime() - 90 * 864e5).toISOString().slice(0, 10);
   const jointDeposits = txs
@@ -501,6 +522,8 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     allAccounts,
     debts,
     jointDeposits,
+    manualAccounts,
+    netWorth: nw,
   };
 }
 

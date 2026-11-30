@@ -152,12 +152,14 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
 
 - **Sync**: [`finance-sync.yml`](.github/workflows/finance-sync.yml) runs [`scripts/finance/sync.mjs`](scripts/finance/sync.mjs)
   every morning and when Settings → **Sync now** starts it. It reads every linked bank through Plaid and writes
-  `private/fin_accounts`, `private/fin_tx_YYYY-MM` (24 months), `private/fin_debts`, `private/fin_index` and
-  `private/fin_status`. Plaid access tokens live in `secret/plaid`, which no rule allows, so only the workflow's
+  `private/fin_accounts`, `private/fin_tx_YYYY-MM` (24 months), `private/fin_debts`, `private/fin_index`, `private/fin_status` and one balance per account per day in
+  `private/fin_balances` (for the net worth history). Plaid access tokens live in `secret/plaid`, which no rule allows, so only the workflow's
   service account can read it. The workflow log prints step names and Plaid error codes only, since this repo is public.
 - **Rules**: Settings saves the Contract Income Target rules and each account's role (personal, joint, partner's,
   savings) to `private/finance_config`. [`model.js`](admin/finance/model.js) turns the synced data plus those rules into
-  everything on the page, in the browser, so a rule change shows at once. Budget limits are in `private/finance_budgets`.
+  everything on the page, in the browser, so a rule change shows at once. Budget limits are in `private/finance_budgets`. Manual
+  accounts (loans and assets Plaid can't reach) are part of the rules; a loan's payments are found in the synced
+  transactions by text, and [`networth.js`](admin/finance/networth.js) estimates its balance and payoff.
 - **Linking a bank**: [`link.html`](admin/finance/link.html) asks the workflow for a Plaid Link token
   (`private/plaid_link`), opens Plaid Link, saves the public token, and starts the workflow again to exchange it and sync.
   It is also the OAuth return page for banks that sign in on their own site.

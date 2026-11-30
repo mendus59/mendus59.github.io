@@ -2,6 +2,7 @@
 // Rules are saved to the owner-only doc private/finance_config; the dashboard recomputes from them at once.
 
 import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES } from "./model.js";
+import { MANUAL_KINDS, isDebtKind } from "./networth.js";
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -104,6 +105,14 @@ export function renderSettings(root, ctx) {
     <p class="error" role="alert" id="rolesMsg"></p>
   </form>
 
+  <form class="panel stack-form" id="manualForm">
+    <h2>Manual accounts</h2>
+    <p class="muted fin-sub">For accounts Plaid can't reach, like some student loans, a car or a house. For a loan, enter the balance on a date, and text from its payments (for example the servicer's name); payments after that date are found in your transactions and the balance, payments left and payoff date are worked out from them.</p>
+    <div id="manualList" class="fin-grid"></div>
+    <div class="btn-row"><button class="btn" type="button" id="addManual">Add account</button><button class="btn btn-primary" type="submit">Save manual accounts</button></div>
+    <p class="error" role="alert" id="manualMsg"></p>
+  </form>
+
   <div class="panel">
     <div class="viz-head"><h2>Joint deposits check</h2>
       <select id="checkSince" aria-label="Period"><option value="">Last 90 days</option><option value="ledger"${cfg.checkSince === "ledger" ? " selected" : ""}>Since the ledger start</option></select></div>
@@ -199,6 +208,78 @@ export function renderSettings(root, ctx) {
     }
     save({ ...ctx.cfg, roles: JSON.parse(JSON.stringify(roles)) }, q("#rolesMsg"), "Saved.");
   };
+  // ---- manual accounts ----
+  const today = new Date().toISOString().slice(0, 10);
+  const manual = (cfg.manual || []).map((m) => ({ ...m }));
+  const est = new Map((ctx.manualAccounts || []).map((m) => [m.id, m]));
+  const LOAN_FIELDS = ["apr", "payment", "paymentsLeft", "dueDay", "match"];
+  const drawManual = () => {
+    q("#manualList").innerHTML = manual.length
+      ? manual
+          .map((m, i) => {
+            const e = est.get(m.id);
+            const debt = isDebtKind(m.kind);
+            return `<fieldset class="manual-row" data-i="${i}"><legend>${esc(m.name || "New account")}</legend><div class="set-grid">
+          <label>Name<input data-f="name" value="${esc(m.name || "")}" required></label>
+          <label>Lender or institution<input data-f="institution" value="${esc(m.institution || "")}"></label>
+          <label>Kind<select data-f="kind">${Object.entries(MANUAL_KINDS).map(([k, t]) => `<option value="${k}"${k === m.kind ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label>${debt ? "Balance owed" : "Value"} ($)<input data-f="balance" type="number" step="0.01" min="0" value="${esc(m.balance ?? "")}" required></label>
+          <label>as of<input data-f="asOf" type="date" value="${esc(m.asOf || today)}" required></label>
+          ${
+            debt
+              ? `<label>Interest rate (APR %)<input data-f="apr" type="number" step="0.001" min="0" value="${esc(m.apr ?? "")}"></label>
+          <label>Monthly payment ($)<small class="muted">Blank: the last payment found.</small><input data-f="payment" type="number" step="0.01" min="0" value="${esc(m.payment ?? "")}"></label>
+          <label>Payments left<small class="muted">Optional. Blank: worked out from the rate.</small><input data-f="paymentsLeft" type="number" step="1" min="0" value="${esc(m.paymentsLeft ?? "")}"></label>
+          <label>Due day of month<input data-f="dueDay" type="number" min="1" max="31" value="${esc(m.dueDay ?? "")}"></label>
+          <label>Payments contain<small class="muted">Comma-separated text from the charge, e.g. NELNET.</small><input data-f="match" value="${esc(m.match || "")}"></label>`
+              : ""
+          }
+        </div>${
+          e && debt
+            ? `<p class="muted fin-sub">${e.payments.length} payment${e.payments.length === 1 ? "" : "s"} found since ${esc(e.asOf)}${e.payments.length ? ` (last ${esc(e.payments.at(-1).d)}, ${esc(e.payments.at(-1).text)})` : ""} · estimated balance today $${e.estBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${e.left != null ? ` · ${e.left} payments left` : ""}</p>`
+            : ""
+        }<div class="btn-row"><button class="btn btn-sm" type="button" data-drop="${i}">Remove</button></div></fieldset>`;
+          })
+          .join("")
+      : `<p class="muted">None yet.</p>`;
+    q("#manualList").querySelectorAll("[data-drop]").forEach((b) => {
+      b.onclick = () => {
+        collect();
+        manual.splice(+b.dataset.drop, 1);
+        drawManual();
+      };
+    });
+    q("#manualList").querySelectorAll('[data-f="kind"]').forEach((s) => {
+      s.onchange = () => {
+        collect();
+        drawManual();
+      };
+    });
+  };
+  const collect = () => {
+    q("#manualList").querySelectorAll("fieldset[data-i]").forEach((fs) => {
+      const m = manual[+fs.dataset.i];
+      fs.querySelectorAll("[data-f]").forEach((el) => {
+        const f = el.dataset.f;
+        const numeric = ["balance", "apr", "payment", "paymentsLeft", "dueDay"].includes(f);
+        m[f] = numeric ? (el.value === "" ? undefined : +el.value) : el.value.trim() || undefined;
+      });
+      if (!isDebtKind(m.kind)) for (const f of LOAN_FIELDS) m[f] = undefined;
+    });
+  };
+  drawManual();
+  q("#addManual").onclick = () => {
+    collect();
+    manual.push({ id: `m${Date.now().toString(36)}`, name: "", kind: "loan", asOf: today });
+    drawManual();
+    q("#manualList").lastElementChild?.querySelector("input")?.focus();
+  };
+  q("#manualForm").onsubmit = (e) => {
+    e.preventDefault();
+    collect();
+    save({ ...ctx.cfg, manual: JSON.parse(JSON.stringify(manual)) }, q("#manualMsg"), "Saved. See the Net worth tab.");
+  };
+
   q("#checkSince").onchange = (e) => save({ ...ctx.cfg, checkSince: e.target.value }, q("#cfgMsg"), "");
   q("#cfgRestore").onclick = () => {
     let next;
