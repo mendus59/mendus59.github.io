@@ -1,29 +1,7 @@
 import { projectCard } from "./card.js";
 
-const ALL = "All";
-
-const state = { projects: [], categories: [], skill: ALL };
+const state = { projects: [], categories: [] };
 const OTHER = { id: "other", name: "Other projects" };
-
-function renderFilters() {
-  const skills = [...new Set(state.projects.flatMap((p) => p.skills ?? []))].sort((a, b) => a.localeCompare(b));
-  const el = document.getElementById("filters");
-  el.replaceChildren(
-    ...[ALL, ...skills].map((skill) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
-      b.textContent = skill;
-      b.setAttribute("aria-pressed", String(skill === state.skill));
-      b.addEventListener("click", () => {
-        state.skill = skill;
-        renderFilters();
-        renderProjects();
-      });
-      return b;
-    }),
-  );
-}
 
 // One headed section per category, in the order of data/categories.json. Cards keep their
 // projects.json order inside a section; a card with no known category goes under "Other projects".
@@ -55,7 +33,7 @@ function section(cat, projects) {
 }
 
 function renderProjects() {
-  const shown = state.projects.filter((p) => state.skill === ALL || (p.skills ?? []).includes(state.skill));
+  const shown = state.projects;
   const known = new Set(state.categories.map((c) => c.id));
   const groups = [...state.categories, OTHER].map((cat) => [
     cat,
@@ -65,8 +43,7 @@ function renderProjects() {
     .getElementById("projects")
     .replaceChildren(...groups.filter(([, ps]) => ps.length).map(([cat, ps]) => section(cat, ps)));
   const n = shown.length;
-  document.getElementById("count").textContent =
-    state.skill === ALL ? `${n} project${n === 1 ? "" : "s"}` : `${n} using ${state.skill}`;
+  document.getElementById("count").textContent = `${n} project${n === 1 ? "" : "s"}`;
 }
 
 async function init() {
@@ -83,7 +60,6 @@ async function init() {
   } catch {
     state.categories = []; // everything falls under "Other projects"
   }
-  renderFilters();
   renderProjects();
 }
 

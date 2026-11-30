@@ -16,7 +16,7 @@ Add an entry to `data/projects.json`:
 | `category` | Id of the section the card is listed under, from `data/categories.json` (whose order is the page's section order). Cards without a known one go under "Other projects" |
 | `description` | A few short sentences, one per bullet |
 | `icon` | Path to a square image under `assets/icons/` |
-| `skills` | Broad skills; these become the filter chips |
+| `skills` | Broad skills (kept in the data; no longer shown as filters) |
 | `stack` | Specific tools and libraries |
 | `links` | Buttons; mark the main one `"primary": true` |
 | `private` | Optional. `true` shows a "Private" badge; give no source link |
