@@ -1,4 +1,5 @@
 /* Styles for the About and Résumé pages. Loaded after assets/styles.css and reuses its tokens. */
+[hidden] { display: none !important; }
 :root { --field: #ffffff; --ok: #2f5d50; --err: #a33a2b; }
 @media (prefers-color-scheme: dark) { :root { --field: #161a19; --ok: #7cc4ad; --err: #f08a7a; } }
 
