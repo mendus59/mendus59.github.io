@@ -1,18 +1,17 @@
 // Admin: private tool links, the three featured apps, and the full project list.
-// No server, no secrets in this public repo: the owner signs in with their own fine-grained token, which stays in
-// this browser (sessionStorage, or localStorage if "remember" is ticked). GitHub enforces access: the project data is
-// public to read but only that token can commit to it, and the tool links live in a private repo only it can read.
+// No server and no secrets in this public repo. The owner signs in with Google (Firebase Auth); Firestore rules
+// (admin/firestore.rules) let only that account read the private tools and the saved GitHub token, or change the
+// featured picks. Project edits are commits to data/projects.json made with the owner's fine-grained GitHub token,
+// which is kept in that owner-only Firestore document and in memory, never in this browser's storage.
 
 import { projectCard, escape, safeUrl } from "../assets/card.js";
+import * as owner from "./owner.js";
 
 const OWNER = "mendus59";
 const REPO = "mendus59.github.io";
 const BRANCH = "main";
 const DATA_PATH = "data/projects.json";
 const ICON_DIR = "assets/icons";
-const TOKEN_KEY = "admin.github-token";
-const PRIVATE_REPO = "PersonalWebsitePrivate"; // must be a private repo; holds tools.json
-const TOOLS_PATH = "tools.json";
 const FEATURED_COUNT = 3;
 
 const $ = (id) => document.getElementById(id);
@@ -26,34 +25,23 @@ const state = {
   editing: null, // index being edited, or -1 for a new project
   draftLinks: [],
   view: "tools",
-  tools: null, // { list, sha } once loaded from the private repo
+  user: null, // Firebase user
+  owner: false, // true once Firestore let this account read its private data
+  loaded: false, // projects loaded from GitHub with the token
+  tools: null, // { list } from private/tools
+  feat: null, // { projects: visible public projects, saved: [slugs], picks: [slugs] }
   toolEditing: null, // index, or -1 for a new tool
 };
 
-// ---------- storage ----------
+// ---------- GitHub token (kept in the owner's private Firestore doc) ----------
 
-function readToken() {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+async function loadSavedToken() {
+  const doc = await owner.readDoc("private", "github");
+  state.token = doc?.token || null;
 }
 
-function storeToken(token, remember) {
-  try {
-    (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
-  } catch {
-    /* storage blocked: token lives in memory for this tab only */
-  }
-}
-
-function clearToken() {
-  try {
-    sessionStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(TOKEN_KEY);
-  } catch {}
-}
+const storeToken = (token) => owner.writeDoc("private", "github", { token });
+const clearToken = () => owner.deleteDoc("private", "github");
 
 // ---------- GitHub API ----------
 
@@ -64,8 +52,8 @@ class ApiError extends Error {
   }
 }
 
-async function gh(path, { method = "GET", body, repo = REPO } = {}) {
-  const res = await fetch(`https://api.github.com/repos/${OWNER}/${repo}${path}`, {
+async function gh(path, { method = "GET", body } = {}) {
+  const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}${path}`, {
     method,
     headers: {
       Accept: "application/vnd.github+json",
@@ -81,9 +69,7 @@ async function gh(path, { method = "GET", body, repo = REPO } = {}) {
     try {
       msg = (await res.json()).message || msg;
     } catch {}
-    const err = new ApiError(res.status, msg);
-    err.repo = repo;
-    throw err;
+    throw new ApiError(res.status, msg);
   }
   return res.status === 204 ? null : res.json();
 }
@@ -170,30 +156,58 @@ function clearIcons() {
 
 // ---------- views ----------
 
-const VIEWS = ["signin", "tools", "featured", "list", "editor"];
+const VIEWS = ["gate", "signin", "tools", "featured", "list", "editor"];
 const HASH_VIEW = { "#tools": "tools", "#featured": "featured", "#projects": "list" };
 
 function show(view) {
   for (const id of VIEWS) $(id).hidden = id !== view;
-  $("tabs").hidden = view === "signin";
-  const tab = view === "editor" ? "list" : view;
+  $("tabs").hidden = view === "gate";
+  const tab = view === "editor" || view === "signin" ? "list" : view;
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  // The publish bar holds project changes, made on both the Featured and All projects tabs.
-  $("publish-bar").hidden = !(dirty() && (view === "featured" || view === "list"));
-  if (view !== "signin" && view !== "editor") state.view = view;
+  $("publish-bar").hidden = !(dirty() && view === "list");
+  if (!["gate", "signin", "editor"].includes(view)) state.view = view;
   window.scrollTo(0, 0);
 }
 
 function route() {
-  if (!state.token) return show("signin");
+  if (!state.owner) return show("gate");
   const view = HASH_VIEW[location.hash] ?? "tools";
-  if (view === "featured") renderFeatured();
-  if (view === "list") renderList();
+  if (view === "list") {
+    if (!state.token) return show("signin");
+    if (!state.loaded) {
+      show("list");
+      return openProjects();
+    }
+    renderList();
+  }
+  if (view === "featured") loadFeatured();
   if (view === "tools" && !state.tools) loadTools();
   show(view);
+}
+
+async function openProjects() {
+  setStatus("Loading projects…");
+  $("rows").replaceChildren();
+  try {
+    await checkToken();
+    await loadFromGitHub();
+    state.loaded = true;
+    renderList();
+  } catch (err) {
+    if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+      state.token = null;
+      show("signin");
+      $("signin-error").textContent = describeError(err) + " Connect a new token.";
+    } else setStatus(describeError(err));
+  }
+}
+
+async function checkToken() {
+  const site = await gh("");
+  if (!site.permissions?.push) throw new ApiError(403, "no push");
 }
 
 const dirty = () =>
@@ -240,32 +254,38 @@ function renderList() {
 }
 
 function renderPublishBar() {
-  const isDirty = dirty();
-  $("publish-bar").hidden = !(isDirty && (state.view === "featured" || state.view === "list") && $("editor").hidden);
-  $("publish-error").textContent = isDirty ? featuredProblem() ?? "" : "";
+  $("publish-bar").hidden = !(dirty() && state.view === "list" && $("editor").hidden);
+  $("publish-error").textContent = "";
 }
 
-// ---------- featured ----------
+// ---------- featured (Firestore public/featured, read by the public page) ----------
 
-const isFeatured = (p) => p.featured && !p.hidden;
-
-// Publishing is blocked unless exactly three visible projects are featured (or every visible one, if fewer exist).
-function featuredProblem() {
-  const need = Math.min(FEATURED_COUNT, state.projects.filter((p) => !p.hidden).length);
-  const n = state.projects.filter(isFeatured).length;
-  if (n === need) return null;
-  return `Pick exactly ${need} featured apps on the Featured tab before publishing (${n} picked now).`;
+async function loadFeatured() {
+  $("featured-status").textContent = "Loading…";
+  try {
+    const [projects, doc] = await Promise.all([
+      fetch("data/projects.json", { cache: "no-store" }).then((r) => r.json()),
+      owner.readDoc("public", "featured"),
+    ]);
+    const visible = projects.filter((p) => !p.hidden);
+    // Before the first save, start from the featured flags in projects.json.
+    const saved = Array.isArray(doc?.slugs) ? doc.slugs : visible.filter((p) => p.featured).map((p) => p.slug);
+    state.feat = { projects: visible, saved: [...saved], picks: [...saved] };
+    renderFeatured();
+  } catch (err) {
+    $("featured-status").textContent = describeError(err);
+  }
 }
 
 function featuredRow(p, actions) {
   const li = document.createElement("li");
   li.className = "row-item";
-  const src = iconSrc(p);
+  const src = p.icon ? safeUrl(p.icon) : "";
   li.innerHTML = `
     ${src ? `<img class="card-icon" src="${escape(src)}" alt="" width="40" height="40">` : `<span class="icon-blank"></span>`}
     <div class="row-text">
-      <strong>${escape(p.name || "(untitled)")}</strong>
-      <p class="muted">${escape(p.tagline || "")}</p>
+      <strong>${escape(p.name || p.slug)}</strong>
+      <p class="muted">${escape(p.tagline || (p.missing ? "Hidden or removed, so it isn't shown. Remove it and pick another." : ""))}</p>
     </div>
     <div class="row-actions"></div>`;
   const box = li.querySelector(".row-actions");
@@ -283,37 +303,54 @@ function featuredRow(p, actions) {
 }
 
 function renderFeatured() {
-  const P = state.projects;
-  const picks = P.filter(isFeatured);
+  const F = state.feat;
+  const bySlug = new Map(F.projects.map((p) => [p.slug, p]));
+  const picks = F.picks;
   const full = picks.length >= FEATURED_COUNT;
-  // Featured cards appear in projects.json order, so moving a pick swaps it with the previous/next pick in the file.
-  const swap = (a, b) => {
-    const i = P.indexOf(a);
-    const j = P.indexOf(b);
-    [P[i], P[j]] = [P[j], P[i]];
+  const swap = (i, j) => {
+    [picks[i], picks[j]] = [picks[j], picks[i]];
     renderFeatured();
   };
   $("featured-picks").replaceChildren(
-    ...picks.map((p, k) =>
-      featuredRow(p, [
-        ["↑", () => swap(p, picks[k - 1]), { disabled: k === 0, aria: `Move ${p.name} up` }],
-        ["↓", () => swap(p, picks[k + 1]), { disabled: k === picks.length - 1, aria: `Move ${p.name} down` }],
-        ["Remove", () => { delete p.featured; renderFeatured(); }],
-      ]),
-    ),
+    ...picks.map((slug, k) => {
+      const p = bySlug.get(slug) ?? { slug, name: slug, missing: true };
+      return featuredRow(p, [
+        ["↑", () => swap(k, k - 1), { disabled: k === 0, aria: `Move ${p.name} up` }],
+        ["↓", () => swap(k, k + 1), { disabled: k === picks.length - 1, aria: `Move ${p.name} down` }],
+        ["Remove", () => { picks.splice(k, 1); renderFeatured(); }],
+      ]);
+    }),
   );
   $("featured-rows").replaceChildren(
-    ...P.filter((p) => !p.hidden && !p.featured).map((p) =>
-      featuredRow(p, [["Feature", () => { p.featured = true; renderFeatured(); }, { primary: !full, disabled: full }]]),
-    ),
+    ...F.projects
+      .filter((p) => !picks.includes(p.slug))
+      .map((p) => featuredRow(p, [["Feature", () => { picks.push(p.slug); renderFeatured(); }, { primary: !full, disabled: full }]])),
   );
+  const changed = picks.join() !== F.saved.join();
+  const missing = picks.filter((s) => !bySlug.has(s)).length;
   const left = FEATURED_COUNT - picks.length;
   $("featured-status").textContent =
     left > 0
       ? `${picks.length} of ${FEATURED_COUNT} picked. Pick ${left} more.`
-      : `${FEATURED_COUNT} of ${FEATURED_COUNT} picked. Remove one to swap in another.` +
-        (dirty() ? " Publish to update the live site." : "");
-  renderPublishBar();
+      : `${FEATURED_COUNT} of ${FEATURED_COUNT} picked.` + (changed ? " Save to update the live page." : " This is what the live page shows.");
+  $("featured-bar").hidden = !changed;
+  $("featured-save").disabled = picks.length !== FEATURED_COUNT || missing > 0;
+  $("featured-error").textContent =
+    picks.length !== FEATURED_COUNT ? `Pick exactly ${FEATURED_COUNT} to save.` : missing ? "Replace the hidden or removed pick to save." : "";
+}
+
+async function saveFeatured() {
+  const F = state.feat;
+  $("featured-save").disabled = true;
+  try {
+    await owner.writeDoc("public", "featured", { slugs: [...F.picks] });
+    F.saved = [...F.picks];
+    renderFeatured();
+    $("featured-status").textContent = "Saved. The live page shows these now.";
+  } catch (err) {
+    $("featured-error").textContent = describeError(err);
+    $("featured-save").disabled = false;
+  }
 }
 
 function rowAction(act, i) {
@@ -321,10 +358,7 @@ function rowAction(act, i) {
   // Hiding or showing by hand is a decision the sync shouldn't undo, so drop the "hidden until it has a live site" flag.
   if (act === "toggle") {
     if (p[i].hidden) delete p[i].hidden;
-    else {
-      p[i].hidden = true;
-      delete p[i].featured; // a hidden app can't stay featured
-    }
+    else p[i].hidden = true;
     delete p[i].autoHidden;
   }
   if (act === "up" && i > 0) [p[i - 1], p[i]] = [p[i], p[i - 1]];
@@ -524,68 +558,27 @@ async function onIconFile() {
   renderPreview();
 }
 
-// ---------- private tools ----------
-// tools.json in the private repo: [{ "name", "url", "group"?, "note"? }]. Read and written with the same token;
-// nothing about these tools is ever committed to the public site repo.
-
-const textToB64 = (t) => {
-  const bytes = new TextEncoder().encode(t);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
-};
-
-function toolsSetup(detail) {
-  state.tools = null;
-  $("tools-setup").hidden = false;
-  $("tool-groups").replaceChildren();
-  $("tool-add").hidden = true;
-  $("tools-setup-detail").textContent = detail ?? "";
-  $("tools-status").textContent = "";
-}
+// ---------- private tools (Firestore private/tools: { list: [{ name, url, group?, note? }] }) ----------
 
 async function loadTools() {
   $("tools-status").textContent = "Loading your tools…";
-  $("tools-setup").hidden = true;
   $("tool-form").hidden = true;
-  let repo;
   try {
-    repo = await gh("", { repo: PRIVATE_REPO });
+    const doc = await owner.readDoc("private", "tools");
+    state.tools = { list: Array.isArray(doc?.list) ? doc.list : [] };
+    renderTools();
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 403))
-      return toolsSetup("This token can't see PersonalWebsitePrivate yet: either the repository doesn't exist or the token wasn't given access to it.");
     $("tools-status").textContent = describeError(err);
-    return;
   }
-  // Refuse to use it if it was ever made public, so the links can't leak.
-  if (!repo.private)
-    return toolsSetup("PersonalWebsitePrivate is public. Make it private (Settings → General → Danger Zone → Change visibility) before adding links.");
-  try {
-    const file = await gh(`/contents/${TOOLS_PATH}`, { repo: PRIVATE_REPO });
-    const list = JSON.parse(b64ToText(file.content));
-    state.tools = { list: Array.isArray(list) ? list : [], sha: file.sha };
-  } catch (err) {
-    if (!(err instanceof ApiError && err.status === 404)) {
-      $("tools-status").textContent = describeError(err);
-      return;
-    }
-    state.tools = { list: [], sha: null }; // created on the first save
-  }
-  renderTools();
 }
 
-async function saveTools(message) {
-  const body = { message, content: textToB64(JSON.stringify(state.tools.list, null, 2) + "\n") };
-  if (state.tools.sha) body.sha = state.tools.sha; // stale sha fails with 409 instead of overwriting
-  const res = await gh(`/contents/${TOOLS_PATH}`, { method: "PUT", body, repo: PRIVATE_REPO });
-  state.tools.sha = res.content.sha;
-}
+const saveTools = () => owner.writeDoc("private", "tools", { list: state.tools.list });
 
 function renderTools() {
   const list = state.tools.list;
   $("tool-add").hidden = false;
   $("tools-status").textContent = list.length
-    ? `${list.length} private tool${list.length === 1 ? "" : "s"}. Only your token can read this list.`
+    ? `${list.length} private tool${list.length === 1 ? "" : "s"}. Only your Google account can read this list.`
     : "No private tools yet. Add one to get started.";
   const groups = new Map();
   list.forEach((t, i) => {
@@ -636,17 +629,14 @@ const hostOf = (u) => {
 async function commitTools(message, revert) {
   $("tools-status").textContent = "Saving…";
   try {
-    await saveTools(message);
+    await saveTools();
     renderTools();
     $("tools-status").textContent = "Saved.";
     return true;
   } catch (err) {
     revert();
     renderTools();
-    $("tools-status").textContent =
-      err instanceof ApiError && (err.status === 409 || err.status === 422)
-        ? "The list changed somewhere else. Reload the page, then try again."
-        : describeError(err);
+    $("tools-status").textContent = describeError(err);
     return false;
   }
 }
@@ -685,7 +675,6 @@ function openToolForm(i) {
 function wireTools() {
   const f = $("tool-form");
   $("tool-add").addEventListener("click", () => openToolForm(-1));
-  $("tools-retry").addEventListener("click", () => loadTools());
   $("tool-cancel").addEventListener("click", () => (f.hidden = true));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -714,71 +703,126 @@ function describeError(err) {
   if (err instanceof ApiError) {
     if (err.status === 401) return "GitHub didn't accept that token. Check it hasn't expired.";
     if (err.status === 403 || err.status === 404)
-      return `That token can't reach ${err.repo ?? REPO}. Give it Contents: Read and write on that repository.`;
+      return `That token can't change ${REPO}. Give it Contents: Read and write on that repository.`;
     if (err.status === 422 || err.status === 409)
       return "The site changed on GitHub since you loaded it. Reload, then make your changes again.";
     return `GitHub said: ${err.message}`;
   }
-  return err.message || String(err);
+  const fire = {
+    "permission-denied": "Firebase refused that for this account.",
+    "unavailable": "Couldn't reach Firebase. Check your connection and try again.",
+    "auth/popup-blocked": "The browser blocked the sign-in window. Allow pop-ups for this site and try again.",
+    "auth/popup-closed-by-user": "The sign-in window was closed before finishing.",
+    "auth/unauthorized-domain": "Add this domain under Firebase Authentication → Settings → Authorized domains.",
+  }[err?.code];
+  return fire ?? (err?.message || String(err));
 }
 
-// Sign-in checks the token against the site repo; the private tools load separately so a token without
-// PersonalWebsitePrivate access still works for featured and projects (the Tools tab shows how to add it).
-async function signIn(token) {
-  state.token = token;
-  const site = await gh("");
-  if (!site.permissions?.push) {
-    const err = new ApiError(403, "no push");
-    err.repo = REPO;
-    throw err;
+// ---------- Google sign-in gate ----------
+
+function gate(part) {
+  for (const id of ["gate-loading", "gate-setup", "gate-signin", "gate-denied"]) $(id).hidden = id !== part;
+  state.owner = false;
+  show("gate");
+}
+
+async function onUser(user) {
+  state.user = user;
+  $("gate-error").textContent = "";
+  if (!user) return gate("gate-signin");
+  gate("gate-loading");
+  try {
+    await loadSavedToken(); // also the owner check: the rules refuse every other account
+  } catch (err) {
+    if (err?.code !== "permission-denied") {
+      gate("gate-signin");
+      $("gate-error").textContent = describeError(err);
+      return;
+    }
+    $("gate-email").textContent = user.email ?? user.uid;
+    $("gate-uid").textContent = user.uid;
+    $("gate-rules").value = state.rulesTemplate.replace("OWNER_UID", user.uid);
+    return gate("gate-denied");
   }
-  await loadFromGitHub();
-  state.tools = null;
+  state.owner = true;
   route();
 }
 
+function resetSession() {
+  state.token = null;
+  state.owner = false;
+  state.loaded = false;
+  state.tools = null;
+  state.feat = null;
+  state.saved = state.projects = [];
+  $("tool-groups").replaceChildren();
+  clearIcons();
+}
+
 async function boot() {
+  if (!owner.configured) return gate("gate-setup");
+  try {
+    state.rulesTemplate = await (await fetch("admin/firestore.rules")).text();
+  } catch {
+    state.rulesTemplate = "";
+  }
+  $("google-signin").addEventListener("click", () =>
+    owner.signInWithGoogle().catch((err) => ($("gate-error").textContent = describeError(err))),
+  );
+  $("gate-retry").addEventListener("click", () => onUser(state.user));
+  $("gate-signout").addEventListener("click", () => owner.signOutGoogle());
+  $("gate-copy").addEventListener("click", () => navigator.clipboard?.writeText($("gate-rules").value));
+
   $("signin-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const token = $("token").value.trim();
     $("signin-error").textContent = "";
+    state.token = token;
     try {
-      await signIn(token);
-      storeToken(token, $("remember").checked);
+      await checkToken();
+      await storeToken(token);
       $("token").value = "";
+      state.loaded = false;
+      route();
     } catch (err) {
       state.token = null;
-      show("signin");
       $("signin-error").textContent = describeError(err);
+    }
+  });
+  $("forget-token").addEventListener("click", async () => {
+    if (dirty() && !confirm("You have unpublished changes. Disconnect anyway?")) return;
+    if (!confirm("Remove the saved GitHub token from your account? You'll need to paste one again to edit projects.")) return;
+    try {
+      await clearToken();
+      state.token = null;
+      state.loaded = false;
+      route();
+    } catch (err) {
+      setStatus(describeError(err));
     }
   });
 
   $("add").addEventListener("click", () => openEditor(-1));
   $("reload").addEventListener("click", async () => {
     if (dirty() && !confirm("Throw away your unpublished changes and reload from GitHub?")) return;
-    try {
-      setStatus("Loading projects…");
-      await loadFromGitHub();
-      route();
-    } catch (err) {
-      setStatus(describeError(err));
-    }
+    state.loaded = false;
+    route();
   });
-  $("signout").addEventListener("click", () => {
+  $("signout").addEventListener("click", async () => {
     if (dirty() && !confirm("You have unpublished changes. Sign out anyway?")) return;
-    clearToken();
-    state.token = null;
-    state.tools = null;
-    state.saved = state.projects = [];
-    $("tool-groups").replaceChildren();
-    clearIcons();
-    show("signin");
+    resetSession();
+    await owner.signOutGoogle();
   });
   window.addEventListener("hashchange", () => {
     if (!$("editor").hidden) state.editing = null;
     route();
   });
   wireTools();
+  $("featured-save").addEventListener("click", saveFeatured);
+  $("featured-reset").addEventListener("click", () => {
+    state.feat.picks = [...state.feat.saved];
+    renderFeatured();
+  });
   $("discard").addEventListener("click", () => {
     if (!confirm("Discard your unpublished changes?")) return;
     state.projects = structuredClone(state.saved);
@@ -786,21 +830,14 @@ async function boot() {
     route();
   });
   $("publish").addEventListener("click", async () => {
-    const problem = featuredProblem();
-    if (problem) {
-      $("publish-error").textContent = problem;
-      return;
-    }
     const btn = $("publish");
     btn.disabled = true;
     setStatus("Publishing…");
     try {
       await publish($("commit-msg").value.trim() || "Update projects from the admin panel");
       $("commit-msg").value = "";
-      route();
-      const done = "Published. The live site updates in about a minute.";
-      setStatus(done);
-      $("featured-status").textContent = done;
+      renderList();
+      setStatus("Published. The live site updates in about a minute.");
     } catch (err) {
       setStatus(describeError(err));
       $("publish-error").textContent = describeError(err);
@@ -832,15 +869,12 @@ async function boot() {
     if (state.token && dirty()) e.preventDefault();
   });
 
-  const saved = readToken();
-  if (!saved) return show("signin");
+  gate("gate-loading");
   try {
-    await signIn(saved);
+    await owner.initOwner(onUser);
   } catch (err) {
-    clearToken();
-    state.token = null;
-    show("signin");
-    $("signin-error").textContent = describeError(err);
+    gate("gate-signin");
+    $("gate-error").textContent = `Google sign-in couldn't load: ${describeError(err)}`;
   }
 }
 

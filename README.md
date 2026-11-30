@@ -21,7 +21,7 @@ Add an entry to `data/projects.json`:
 | `links` | Buttons; mark the main one `"primary": true` |
 | `private` | Optional. `true` shows a "Private" badge; give no source link |
 | `hidden` | Optional. `true` keeps the entry in the file but off the public page |
-| `featured` | Optional. `true` shows the project as a large card in the Featured section at the top (aim for 3); every project, featured or not, is also a compact row under its category |
+| `featured` | Optional. Fallback for the three Featured cards at the top, used when Firestore can't be reached; set from the admin's Featured tab by the card sync. Every project, featured or not, is also a compact row under its category |
 | `summarySync` | Optional. `false` stops the README sync for this card, so `tagline` and `description` stay as written here |
 | `iconSync` | Optional. `false` keeps `icon` as set here instead of following the project's own icon |
 | `linkSync` | Optional. `false` stops links being added or repointed automatically |
@@ -110,28 +110,38 @@ since a removed card comes back on the next run.
 
 ## Admin panel
 
-[`/admin/`](https://patmendus.com/admin/) has three tabs:
+[`/admin/`](https://patmendus.com/admin/) opens with **Sign in with Google**. Access is enforced by Firebase, not by
+the page: [`admin/firestore.rules`](admin/firestore.rules) lets only the owner's account (by UID) read private data or
+change the featured picks. The web config in [`assets/firebase-config.js`](assets/firebase-config.js) is public by
+design. Signing in with any other account shows the rules with that account's UID filled in, which is how the owner
+sets them up the first time.
 
-- **Private tools**: links to Pat's own tools (personal finance apps and the like), grouped and editable. They are
-  stored in `tools.json` in the **private** repo `mendus59/PersonalWebsitePrivate`, never in this public repo, so only a token
-  with access to that repo can read them. The page refuses to use `PersonalWebsitePrivate` if it is ever made public.
-  Each entry is `{ "name", "url", "group"?, "note"? }`; add one with "Add tool" (https links only).
-- **Featured**: pick exactly three visible projects (and their order) for the large cards at the top of the
-  projects page. Publishing is blocked until three are picked, hiding a project unfeatures it, and the public page
-  shows at most three whatever the JSON says.
+- **Private tools**: grouped links to Pat's own tools (personal finance apps and the like), stored in the owner-only
+  Firestore doc `private/tools` as `{ list: [{ name, url, group?, note? }] }`, never in this repo. Add one with
+  "Add tool" (https links only). A link only hides where a tool is; the tool still needs its own sign-in.
+- **Featured**: pick and order exactly three visible projects. Saving writes `public/featured` (`{ slugs: [3] }`,
+  readable by anyone, writable only by the owner, and the rules reject anything but three). The projects page reads
+  it over Firestore's REST API on load, so the change is live at once; if Firebase can't be reached it falls back to
+  the `featured` flags in `data/projects.json`, which [`sync-featured.mjs`](scripts/sync-featured.mjs) copies from
+  Firestore on every card sync.
 - **All projects**: show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
   A card whose summary syncs from a README shows its summary and description read-only; untick
-  "Keep the summary in sync with the project's README" to write them by hand instead.
+  "Keep the summary in sync with the project's README" to write them by hand instead. Publishing makes one commit to
+  `main` through the GitHub API, which redeploys the site.
 
-Publishing project changes makes one commit to `main` through the GitHub API, which redeploys the site.
+All projects needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
+this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
+`private/github` (so any device picks it up after Google sign-in), kept in memory while the page is open, and only
+sent to `api.github.com` (the admin page's Content-Security-Policy allows nothing else). "Disconnect GitHub" deletes
+the saved copy. Hidden projects are still in the public JSON file, so don't put anything secret in one.
 
-There is no server and no secret in this repo, and the page itself grants nothing: GitHub enforces who can read
-the private tools and who can commit to the site. Sign in with your own
-[fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to this repository and
-`PersonalWebsitePrivate`, with **Contents: Read and write**. The token is kept only in that browser
-(for the tab, or until you sign out if you tick "Remember on this device").
-Hidden projects are still in the public JSON file, so don't put anything secret in one.
-A private tool's link only hides where it is; the tool itself still needs its own sign-in.
+### First-time Firebase setup
+
+1. In the [Firebase console](https://console.firebase.google.com/), add a project (no Analytics needed).
+2. Authentication → Get started → Google → Enable; Settings → Authorized domains → add `patmendus.com`.
+3. Firestore Database → Create database (production mode).
+4. Project settings → Your apps → Web → register, and put the `firebaseConfig` values in `assets/firebase-config.js`.
+5. Open `/admin/`, sign in with Google, copy the rules it shows into Firestore → Rules, Publish, then "Check again".
 
 ## Run locally
 

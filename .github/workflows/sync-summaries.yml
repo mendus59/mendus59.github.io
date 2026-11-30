@@ -34,6 +34,8 @@ jobs:
         run: node scripts/sync-cards.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Copy the admin's featured picks from Firestore
+        run: node scripts/sync-featured.mjs
       - name: Commit and redeploy
         env:
           GH_TOKEN: ${{ github.token }}
