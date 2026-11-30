@@ -3,8 +3,8 @@ import { projectCard, projectRow } from "./card.js";
 const state = { projects: [], categories: [] };
 const OTHER = { id: "other", name: "Other projects" };
 
-// Featured projects (featured: true) come first as full cards. Every other project is a compact row in
-// one headed section per category, in the order of data/categories.json. Rows keep their projects.json
+// Featured projects (featured: true) come first as full cards. Every project, featured ones included, is
+// also a compact row in one headed section per category, in the order of data/categories.json. Rows keep their projects.json
 // order inside a section; a project with no known category goes under "Other projects".
 function section(cat, projects) {
   const sec = document.createElement("section");
@@ -37,7 +37,7 @@ function renderProjects() {
   const featured = state.projects.filter((p) => p.featured);
   document.getElementById("featured").replaceChildren(...featured.map((p) => projectCard(p)));
   document.getElementById("featured-section").hidden = !featured.length;
-  const shown = state.projects.filter((p) => !p.featured);
+  const shown = state.projects; // featured projects are listed here too
   const known = new Set(state.categories.map((c) => c.id));
   const groups = [...state.categories, OTHER].map((cat) => [
     cat,

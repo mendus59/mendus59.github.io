@@ -21,7 +21,7 @@ Add an entry to `data/projects.json`:
 | `links` | Buttons; mark the main one `"primary": true` |
 | `private` | Optional. `true` shows a "Private" badge; give no source link |
 | `hidden` | Optional. `true` keeps the entry in the file but off the public page |
-| `featured` | Optional. `true` shows the project as a large card in the Featured section at the top (aim for 3); the rest are compact rows under their category |
+| `featured` | Optional. `true` shows the project as a large card in the Featured section at the top (aim for 3); every project, featured or not, is also a compact row under its category |
 | `summarySync` | Optional. `false` stops the README sync for this card, so `tagline` and `description` stay as written here |
 | `iconSync` | Optional. `false` keeps `icon` as set here instead of following the project's own icon |
 | `linkSync` | Optional. `false` stops links being added or repointed automatically |
