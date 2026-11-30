@@ -1,10 +1,11 @@
-import { projectCard } from "./card.js";
+import { projectCard, projectRow } from "./card.js";
 
 const state = { projects: [], categories: [] };
 const OTHER = { id: "other", name: "Other projects" };
 
-// One headed section per category, in the order of data/categories.json. Cards keep their
-// projects.json order inside a section; a card with no known category goes under "Other projects".
+// Featured projects (featured: true) come first as full cards. Every other project is a compact row in
+// one headed section per category, in the order of data/categories.json. Rows keep their projects.json
+// order inside a section; a project with no known category goes under "Other projects".
 function section(cat, projects) {
   const sec = document.createElement("section");
   sec.className = "category";
@@ -26,14 +27,17 @@ function section(cat, projects) {
     head.append(p);
   }
   const ul = document.createElement("ul");
-  ul.className = "projects";
-  ul.replaceChildren(...projects.map((p) => projectCard(p)));
+  ul.className = "rows";
+  ul.replaceChildren(...projects.map((p) => projectRow(p)));
   sec.append(head, ul);
   return sec;
 }
 
 function renderProjects() {
-  const shown = state.projects;
+  const featured = state.projects.filter((p) => p.featured);
+  document.getElementById("featured").replaceChildren(...featured.map((p) => projectCard(p)));
+  document.getElementById("featured-section").hidden = !featured.length;
+  const shown = state.projects.filter((p) => !p.featured);
   const known = new Set(state.categories.map((c) => c.id));
   const groups = [...state.categories, OTHER].map((cat) => [
     cat,
@@ -42,8 +46,8 @@ function renderProjects() {
   document
     .getElementById("projects")
     .replaceChildren(...groups.filter(([, ps]) => ps.length).map(([cat, ps]) => section(cat, ps)));
-  const n = shown.length;
-  document.getElementById("count").textContent = `${n} project${n === 1 ? "" : "s"}`;
+  const n = state.projects.length;
+  document.getElementById("count").textContent = `${n} project${n === 1 ? "" : "s"} in all`;
 }
 
 async function init() {

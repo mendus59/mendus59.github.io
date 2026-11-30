@@ -247,6 +247,7 @@ function openEditor(index) {
   f.icon.value = p.icon ?? "";
   f.iconFile.value = "";
   f.hidden.checked = !!p.hidden;
+  f.featured.checked = !!p.featured;
   f.private.checked = !!p.private;
   f.summarySync.checked = p.summarySync !== false;
   f.iconSync.checked = p.iconSync !== false;
@@ -314,13 +315,14 @@ function readForm() {
   };
   if (f.private.checked) p.private = true;
   if (f.hidden.checked) p.hidden = true;
+  if (f.featured.checked) p.featured = true;
   if (!f.summarySync.checked) p.summarySync = false;
   if (!f.iconSync.checked) p.iconSync = false;
   if (!f.linkSync.checked) p.linkSync = false;
   // Keep any fields this form doesn't know about.
   const orig = state.editing >= 0 ? state.projects[state.editing] : {};
   const extra = Object.fromEntries(
-    Object.entries(orig).filter(([k]) => !(k in p) && !["icon", "category", "private", "hidden", "summarySync", "iconSync", "linkSync", "autoHidden"].includes(k)),
+    Object.entries(orig).filter(([k]) => !(k in p) && !["icon", "category", "private", "hidden", "featured", "summarySync", "iconSync", "linkSync", "autoHidden"].includes(k)),
   );
   if (orig.autoHidden && p.hidden) p.autoHidden = true;
   return { ...p, ...extra };
