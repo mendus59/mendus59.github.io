@@ -1,0 +1,49 @@
+/* Finance dashboard. Colors come from the site tokens; gain/loss/attention colors are defined here for both themes. */
+:root { --fin-pos: #2f6f4f; --fin-neg: #b5482b; --fin-amb: #8a5a0f; }
+@media (prefers-color-scheme: dark) { :root { --fin-pos: #6fbf8f; --fin-neg: #e8846a; --fin-amb: #e0a84f; } }
+
+.fin { max-width: 1120px; padding-bottom: 48px; }
+.fin-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.fin-grid > *, #extra > * { min-width: 0; }
+#extra { display: grid; gap: 14px; }
+.fin-h { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+.panel h3 { font-size: 1rem; margin: 16px 0 6px; }
+.panel h3.fin-h { margin-top: 0; }
+.fin-big { font-size: clamp(2rem, 1.6rem + 1.6vw, 2.6rem); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.fin-big-sm { font-size: 1.8rem; }
+.fin-sub { margin: 4px 0 0; font-size: 0.92rem; }
+.fin-note { font-size: 0.82rem; color: var(--muted); margin: 10px 0 0; }
+ul.fin-note, .fin-note ul { padding-left: 18px; }
+.fin-note li { margin-bottom: 4px; }
+
+.fin-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.fin-asof { display: block; font-size: 1.05rem; }
+.fin-alert { border-left: 4px solid var(--accent); padding: 8px 12px; background: var(--chip); border-radius: 8px; font-size: 0.9rem; margin-top: 12px; }
+.fin-alert.warn { border-left-color: var(--fin-amb); }
+
+.fin-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; margin-top: 14px; }
+.fin-pane { border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
+.fin-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.fin-tile { background: var(--chip); border-radius: 10px; padding: 10px 12px; }
+.fin-tile b { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.fin-tile span { font-size: 0.78rem; color: var(--muted); }
+.fin-pill { display: inline-block; font-size: 0.78rem; padding: 2px 8px; border-radius: 99px; background: var(--chip); font-weight: 500; }
+
+.fin-controls { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
+.fin-controls label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.fin-controls select { width: auto; }
+
+.fin-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.fin table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.fin th, .fin td { text-align: right; padding: 7px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.fin th:first-child, .fin td:first-child { text-align: left; }
+.fin th { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.fin td.l { text-align: left; white-space: normal; font-size: 0.82rem; color: var(--muted); min-width: 180px; }
+.fin tr.tot td { font-weight: 700; border-bottom: none; }
+.fin tr.sec td { text-align: left; color: var(--muted); font-size: 0.75rem; padding-top: 12px; }
+.fin-pane > table td:first-child, .panel > table td:first-child { white-space: normal; }
+
+.neg { color: var(--fin-neg); }
+.pos { color: var(--fin-pos); }
+.amb { color: var(--fin-amb); }
+#importText { font: 0.8rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }

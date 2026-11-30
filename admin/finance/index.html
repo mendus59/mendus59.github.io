@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <base href="../../">
+  <title>Finance</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="admin/admin.css">
+  <link rel="stylesheet" href="admin/finance/finance.css">
+  <script type="module" src="admin/finance/finance.js"></script>
+</head>
+<body>
+  <header class="site-header admin-header">
+    <div class="wrap">
+      <h1>Finance</h1>
+      <p class="tagline">Contract income target, cash, savings and the household ledgers. <a href="admin/">Back to admin</a></p>
+      <nav id="tabs" class="admin-tabs" aria-label="Finance sections" hidden>
+        <a href="admin/finance/#dashboard" data-view="dash">Dashboard</a>
+        <a href="admin/finance/#update" data-view="update">Update numbers</a>
+        <button id="signout" class="btn btn-sm" type="button">Sign out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap fin">
+    <!-- Google sign-in gate (Firestore rules decide who gets in) -->
+    <section id="gate" class="panel" hidden>
+      <p id="gate-loading" class="muted">Loading…</p>
+      <div id="gate-signin" hidden>
+        <h2>Sign in</h2>
+        <p>Only Pat's Google account can open this page.</p>
+        <div class="btn-row"><button id="google-signin" class="btn btn-primary" type="button">Sign in with Google</button></div>
+      </div>
+      <div id="gate-denied" hidden>
+        <h2>This account can't open this page</h2>
+        <p>Signed in as <strong id="gate-email"></strong>.</p>
+        <div class="btn-row"><button id="gate-signout" class="btn" type="button">Use another account</button></div>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+    </section>
+
+    <!-- Dashboard, filled from the private/finance snapshot -->
+    <section id="dash" hidden>
+      <div id="empty" class="panel" hidden>
+        <h2>No numbers yet</h2>
+        <p>Open <a href="admin/finance/#update">Update numbers</a> and paste a snapshot to fill the dashboard.</p>
+      </div>
+      <div id="content" class="fin-grid" hidden>
+        <div class="panel">
+          <div class="fin-top">
+            <div><span class="muted">Numbers as of</span><b id="asOf" class="fin-asof"></b></div>
+            <a class="btn btn-sm" href="admin/finance/#update">Get fresh numbers</a>
+          </div>
+          <div id="alerts"></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h" id="targetTitle"></h2>
+          <div class="fin-big" id="targetAmt"></div>
+          <p class="muted fin-sub" id="targetSub"></p>
+          <div class="fin-two">
+            <div class="fin-pane">
+              <h3 class="fin-h">Next month</h3>
+              <div class="fin-scroll"><table id="nextTbl"></table></div>
+              <p class="fin-note" id="nextNote"></p>
+            </div>
+            <div class="fin-pane">
+              <h3 class="fin-h">Catch-up</h3>
+              <div class="fin-big fin-big-sm" id="cAmt"></div>
+              <p class="muted fin-sub" id="cHrs"></p>
+              <table id="catchTbl"></table>
+            </div>
+          </div>
+          <div class="fin-controls">
+            <label>Carry shortfalls since <select id="since"></select></label>
+            <label>Make up a shortfall
+              <select id="spread">
+                <option value="1">All this month</option>
+                <option value="3">Over 3 months</option>
+                <option value="6">Over 6 months</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h" id="lastTitle"></h2>
+          <div class="fin-tiles" id="lastTiles"></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h" id="catTitle"></h2>
+          <div class="fin-scroll"><table id="catTbl"></table></div>
+          <ul class="fin-note" id="catNotes"></ul>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h">Emergency funds</h2>
+          <div class="fin-two">
+            <div class="fin-pane">
+              <h3 class="fin-h">Joint</h3>
+              <div class="fin-big fin-big-sm" id="jCash"></div>
+              <p class="muted fin-sub" id="jCashSub"></p>
+              <table id="jFundTbl"></table>
+            </div>
+            <div class="fin-pane">
+              <h3 class="fin-h">Personal</h3>
+              <div class="fin-big fin-big-sm" id="pCash"></div>
+              <p class="muted fin-sub" id="pCashSub"></p>
+              <table id="pFundTbl"></table>
+            </div>
+          </div>
+          <p class="fin-note" id="fundNote"></p>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h">Savings &amp; investments</h2>
+          <div class="fin-big" id="invTotal"></div>
+          <p class="muted fin-sub" id="invSub"></p>
+          <table id="invTbl"></table>
+          <p class="fin-note" id="invNote"></p>
+        </div>
+
+        <div id="extra"></div>
+
+        <div class="panel">
+          <h2 class="fin-h">Personal ledger</h2>
+          <div class="fin-scroll"><table id="pLedger"></table></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h">Joint ledger</h2>
+          <div class="fin-scroll"><table id="jLedger"></table></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h" id="contribTitle"></h2>
+          <h3>Joint <span class="fin-pill" id="contribStatus"></span></h3>
+          <div class="fin-scroll"><table id="contribTbl"></table></div>
+          <h3 id="otherTitle"></h3>
+          <div class="fin-scroll"><table id="otherTbl"></table></div>
+        </div>
+
+        <div class="panel">
+          <h2 class="fin-h">Pay forecast</h2>
+          <div class="fin-tiles" id="payTiles"></div>
+        </div>
+
+        <div class="panel fin-note">
+          <h2 class="fin-h">How this is figured</h2>
+          <ul id="rules"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paste a new snapshot -->
+    <section id="update" class="panel" hidden>
+      <h2>Update numbers</h2>
+      <ol class="steps">
+        <li>Press <b>Copy request and open Claude</b>. It copies a request with your current snapshot and rules.</li>
+        <li>Paste it into the new Claude chat. Claude reads your linked accounts and replies with an updated snapshot.</li>
+        <li>Paste Claude's reply below and press <b>Save</b>. The previous snapshot is kept as a backup.</li>
+      </ol>
+      <div class="btn-row">
+        <button id="copyPrompt" class="btn btn-primary" type="button">Copy request and open Claude</button>
+        <button id="copyJson" class="btn" type="button">Copy current snapshot</button>
+        <button id="restore" class="btn" type="button">Restore previous snapshot</button>
+      </div>
+      <p id="copyMsg" class="muted" role="status"></p>
+      <form id="importForm" class="stack-form">
+        <label>Snapshot (JSON)
+          <textarea id="importText" rows="14" spellcheck="false" placeholder='{"version": 1, "asOf": "…", …}'></textarea>
+        </label>
+        <div class="btn-row"><button class="btn btn-primary" type="submit">Save</button></div>
+        <p id="importMsg" role="status"></p>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

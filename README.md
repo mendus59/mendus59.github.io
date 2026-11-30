@@ -129,6 +129,13 @@ sets them up the first time.
   "Keep the summary in sync with the project's README" to write them by hand instead. Publishing makes one commit to
   `main` through the GitHub API, which redeploys the site.
 
+- **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): the contract income target, cash, savings and
+  household ledgers. The page holds no numbers. It reads one JSON snapshot from the owner-only doc `private/finance`
+  (the previous one is kept in `private/finance_prev`); the format is documented at the top of
+  [`admin/finance/finance.js`](admin/finance/finance.js). "Update numbers" copies a request for Claude, which reads
+  the owner's linked accounts and replies with a new snapshot to paste back. The existing `private/{doc}` rule
+  already covers both docs.
+
 All projects needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
 this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
 `private/github` (so any device picks it up after Google sign-in), kept in memory while the page is open, and only
