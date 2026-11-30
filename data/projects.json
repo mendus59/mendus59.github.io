@@ -345,6 +345,10 @@
         "primary": true
       },
       {
+        "label": "Download Android APK",
+        "url": "https://github.com/mendus59/WhaleTracker/releases/download/v1.0.13/WhaleTracker-v1.0.13.apk"
+      },
+      {
         "label": "Source",
         "url": "https://github.com/mendus59/WhaleTracker"
       }
@@ -1246,8 +1250,15 @@
     "slug": "investing-barometer",
     "name": "Investing Barometer",
     "category": "money",
-    "tagline": "A static web page, hosted on GitHub Pages, that reads current interest rates, bond yields, market index returns and housing data once a day and turns them…",
-    "description": [],
+    "tagline": "A daily, rules-based Buy, Hold or Sell read on 12 investment categories, built from public Federal Reserve data.",
+    "description": [
+      "Scores US and international stocks, Treasuries, TIPS, corporate and high-yield bonds, REITs, commodities, gold, cash, Bitcoin and housing.",
+      "Each score comes from 3 to 5 transparent factors, and a Why? link under every signal shows them.",
+      "Suggested allocations for conservative, moderate and aggressive risk profiles that shift with the signals.",
+      "A backtest of the rules since 1991 and a month-by-month signal history since 2010.",
+      "Look up any US ZIP code for local home values, rents, income and a buy-or-rent read, and find nearby ZIPs that score Buy.",
+      "Borrowing guidance for common loan types, plus a refinance check against your own mortgage rate."
+    ],
     "icon": "assets/icons/investing-barometer.svg",
     "skills": [
       "Python",
@@ -1277,8 +1288,15 @@
     "slug": "eulerlab",
     "name": "EulerLab",
     "category": "learning",
-    "tagline": "A learning companion for mathematics, starting with differential equations.",
-    "description": [],
+    "tagline": "A free learning companion for mathematics that starts with differential equations, with a solver that shows every step.",
+    "description": [
+      "Type an ODE with the visual math editor or plain text and get annotated, step-by-step work.",
+      "Shows the classification, the method, each step, the general solution and the initial value solution.",
+      "Checks every answer automatically by substituting it back into the equation.",
+      "Handles separable, linear, exact, Bernoulli and homogeneous first-order equations, and constant-coefficient and Cauchy-Euler second-order ones.",
+      "Every first-order result comes with an interactive slope field; click to trace solutions.",
+      "Method guides with KaTeX math link straight to the solver, and everything runs in your browser."
+    ],
     "icon": "assets/icons/eulerlab.svg",
     "skills": [
       "TypeScript",
