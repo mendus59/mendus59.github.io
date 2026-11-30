@@ -111,6 +111,13 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .budget-grid label { font-weight: 400 !important; font-size: 0.85rem !important; }
 @media (max-width: 520px) { .acct-meta { display: none; } }
 
+.viz-line { fill: none; stroke: var(--viz-s1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.viz-dot { fill: var(--viz-s1); stroke: var(--surface); stroke-width: 2; }
+.viz-hit:hover .viz-dot, .viz-hit:focus .viz-dot { stroke: var(--text); }
+.viz-hbar .s2 { fill: var(--viz-s2); }
+.manual-row { border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+.manual-row .btn-row { justify-content: flex-end; }
+
 /* ---------- Settings ---------- */
 .set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .set-grid label small, .stack-form label small { font-size: 0.78rem; }

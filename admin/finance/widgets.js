@@ -444,7 +444,9 @@ function fmtDate(d) {
 // ---------- Accounts tab ----------
 
 const TYPE_ORDER = ["checking", "savings", "credit", "brokerage", "retirement", "loan"];
-const TYPE_NAME = { checking: "Checking", savings: "Savings", credit: "Credit cards", brokerage: "Brokerage", retirement: "Retirement", loan: "Loans" };
+const TYPE_NAME = { checking: "Checking", savings: "Savings", credit: "Credit cards", brokerage: "Brokerage", retirement: "Retirement", loan: "Loans", other: "Other assets" };
+
+export const tipAttrs = (v, l) => (tooltip(), hit(v, l));
 
 export function renderAccounts(root, snap, prefs, setPrefs) {
   const P = { acctGroup: "type", acctSort: "balance", ...prefs };
@@ -500,11 +502,11 @@ export function renderAccounts(root, snap, prefs, setPrefs) {
     <h2 class="fin-h">Debt</h2>
     ${
       debts?.length
-        ? `<div class="fin-big">${money(sum(debts.map((d) => d.balance)))}</div><div class="fin-scroll"><table class="viz-tbl"><tr><th>Account</th><th>Owed</th><th>APR</th><th>Minimum</th><th>Due</th></tr>${debts
+        ? `<div class="fin-big">${money(sum(debts.map((d) => d.balance)))}</div><div class="fin-scroll"><table class="viz-tbl"><tr><th>Account</th><th>Owed</th><th>APR</th><th>Payment</th><th>Next due</th><th>Payments left</th><th>Paid off</th></tr>${debts
             .sort((a, b) => b.balance - a.balance)
             .map(
               (d) =>
-                `<tr><td>${esc(d.name)}${d.institution ? ` <span class="muted">· ${esc(d.institution)}</span>` : ""}</td>${cell(money(d.balance))}${cell(d.apr != null ? `${d.apr}%` : "—")}${cell(d.minPayment != null ? money(d.minPayment) : "—")}${cell(esc(fmtDate(d.due)))}</tr>`,
+                `<tr><td>${esc(d.name)}${d.institution ? ` <span class="muted">· ${esc(d.institution)}</span>` : ""}</td>${cell(money(d.balance))}${cell(d.apr != null ? `${d.apr}%` : "—")}${cell(d.minPayment != null ? money(d.minPayment) : "—")}${cell(esc(fmtDate(d.due)))}${cell(d.left == null ? "—" : String(d.left))}${cell(d.payoff ? esc(fmtDate(d.payoff)) : "—")}</tr>`,
             )
             .join("")}</table></div><p class="fin-note">Rates, minimums and due dates appear when the lender provides them.</p>`
         : noData("debt details")

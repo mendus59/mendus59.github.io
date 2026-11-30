@@ -24,7 +24,8 @@
 // }
 
 import * as owner from "../owner.js";
-import { renderSpending, renderAccounts } from "./widgets.js";
+import { renderSpending, renderAccounts, tipAttrs } from "./widgets.js";
+import { renderNetWorth } from "./networth.js";
 import { buildSnapshot } from "./model.js";
 import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
@@ -381,14 +382,16 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, ...txs] = await Promise.all([
+    const [accounts, debts, balances, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
+      readJsonDoc("fin_balances"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
     state.live = {
       accounts: accounts || [],
       debts: debts || [],
+      balances: balances || {},
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
       syncedAt: index.syncedAt,
       status,
@@ -435,7 +438,7 @@ async function saveSnapshot(text) {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "spending", "accounts", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "networth", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -445,15 +448,15 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
     $("manual").open = !state.live && !state.raw;
     drawSettings();
     show("update");
   } else if (view !== "dash") {
+    show(view); // visible first, so charts can measure their width
     renderTab(view);
-    show(view);
   } else {
     render();
     show("dash");
@@ -469,6 +472,7 @@ function drawSettings() {
     hasToken: state.hasToken,
     months: Object.keys(state.live?.months || {}).sort(),
     jointDeposits: state.snap?.jointDeposits || [],
+    manualAccounts: state.snap?.manualAccounts || [],
     save: async (next) => {
       await saveConfig(next);
       drawSettings();
@@ -508,6 +512,7 @@ function renderTab(view) {
         state.budgets = b;
         draw();
       });
+    else if (view === "networth") renderNetWorth(root, state.snap, tipAttrs);
     else renderAccounts(root, state.snap, prefs, setPrefs);
   };
   draw();
@@ -565,6 +570,7 @@ async function boot() {
       if (window.innerWidth === lastW) return;
       lastW = window.innerWidth;
       if (state.user && !$("spending").hidden) renderTab("spending");
+      if (state.user && !$("networth").hidden) renderTab("networth");
     }, 200);
   });
 
