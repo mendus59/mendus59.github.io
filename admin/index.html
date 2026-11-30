@@ -36,7 +36,7 @@
         The token stays in this browser and is only sent to <code>api.github.com</code>.</p>
       <ol class="steps">
         <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → new fine-grained token</a>.</li>
-        <li>Repository access: <em>Only select repositories</em> → <code>mendus59.github.io</code> and <code>admin-private</code>.</li>
+        <li>Repository access: <em>Only select repositories</em> → <code>mendus59.github.io</code> and <code>PersonalWebsitePrivate</code>.</li>
         <li>Permissions: <em>Contents</em> → <em>Read and write</em>. Nothing else.</li>
         <li>Generate it and paste it below.</li>
       </ol>
@@ -60,8 +60,8 @@
         <h2>Set up the private tools list</h2>
         <p>The links live in <code>tools.json</code> in a private repository, so they never appear in this public site's code.</p>
         <ol class="steps">
-          <li><a href="https://github.com/new?name=admin-private&amp;visibility=private&amp;description=Private+data+for+the+patmendus.com+admin" target="_blank" rel="noopener">Create a private repository named <code>admin-private</code></a>. Leave it empty or tick "Add a README".</li>
-          <li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">your fine-grained tokens</a>, edit the admin token, and add <code>admin-private</code> under Repository access (Contents: Read and write).</li>
+          <li><a href="https://github.com/new?name=PersonalWebsitePrivate&amp;visibility=private" target="_blank" rel="noopener">Create a private repository named <code>PersonalWebsitePrivate</code></a>. Leave it empty or tick "Add a README".</li>
+          <li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">your fine-grained tokens</a>, edit the admin token, and add <code>PersonalWebsitePrivate</code> under Repository access (Contents: Read and write).</li>
           <li><button id="tools-retry" class="btn btn-sm" type="button">Check again</button></li>
         </ol>
         <p id="tools-setup-detail" class="muted note"></p>

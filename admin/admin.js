@@ -11,7 +11,7 @@ const BRANCH = "main";
 const DATA_PATH = "data/projects.json";
 const ICON_DIR = "assets/icons";
 const TOKEN_KEY = "admin.github-token";
-const PRIVATE_REPO = "admin-private"; // must be a private repo; holds tools.json
+const PRIVATE_REPO = "PersonalWebsitePrivate"; // must be a private repo; holds tools.json
 const TOOLS_PATH = "tools.json";
 const FEATURED_COUNT = 3;
 
@@ -553,13 +553,13 @@ async function loadTools() {
     repo = await gh("", { repo: PRIVATE_REPO });
   } catch (err) {
     if (err instanceof ApiError && (err.status === 404 || err.status === 403))
-      return toolsSetup("This token can't see admin-private yet: either the repository doesn't exist or the token wasn't given access to it.");
+      return toolsSetup("This token can't see PersonalWebsitePrivate yet: either the repository doesn't exist or the token wasn't given access to it.");
     $("tools-status").textContent = describeError(err);
     return;
   }
   // Refuse to use it if it was ever made public, so the links can't leak.
   if (!repo.private)
-    return toolsSetup("admin-private is public. Make it private (Settings → General → Danger Zone → Change visibility) before adding links.");
+    return toolsSetup("PersonalWebsitePrivate is public. Make it private (Settings → General → Danger Zone → Change visibility) before adding links.");
   try {
     const file = await gh(`/contents/${TOOLS_PATH}`, { repo: PRIVATE_REPO });
     const list = JSON.parse(b64ToText(file.content));
@@ -723,7 +723,7 @@ function describeError(err) {
 }
 
 // Sign-in checks the token against the site repo; the private tools load separately so a token without
-// admin-private access still works for featured and projects (the Tools tab shows how to add it).
+// PersonalWebsitePrivate access still works for featured and projects (the Tools tab shows how to add it).
 async function signIn(token) {
   state.token = token;
   const site = await gh("");
