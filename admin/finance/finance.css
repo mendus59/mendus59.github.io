@@ -110,3 +110,12 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .budget-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 10px; }
 .budget-grid label { font-weight: 400 !important; font-size: 0.85rem !important; }
 @media (max-width: 520px) { .acct-meta { display: none; } }
+
+/* ---------- Settings ---------- */
+.set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.set-grid label small, .stack-form label small { font-size: 0.78rem; }
+.set-roles td { white-space: normal !important; text-align: left !important; vertical-align: middle; }
+.set-roles select, .set-roles input { min-width: 140px; }
+.fin-banks { padding-left: 18px; margin: 6px 0 12px; }
+#update details summary, #manual summary { cursor: pointer; font-weight: 600; }
+#update details[open] summary { margin-bottom: 10px; }

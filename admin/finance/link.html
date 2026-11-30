@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <!-- Plaid Link runs in Plaid's own frame; its loader may add inline styles, so only this page allows them. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://*.plaid.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://cdn.plaid.com; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.gstatic.com https://apis.google.com https://cdn.plaid.com; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <base href="../../">
+  <title>Link a bank</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="admin/admin.css">
+  <link rel="stylesheet" href="admin/finance/finance.css">
+  <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
+  <script type="module" src="admin/finance/link.js"></script>
+</head>
+<body>
+  <header class="site-header admin-header">
+    <div class="wrap">
+      <h1>Link a bank</h1>
+      <p class="tagline">Connect an account through Plaid for the finance dashboard. <a href="admin/finance/#settings">Back to settings</a></p>
+    </div>
+  </header>
+  <main class="wrap fin">
+    <section class="panel">
+      <p id="intro">Plaid opens a window where you pick your bank and sign in. Your sign-in goes to the bank through Plaid; this site never sees it. Linking takes about a minute because GitHub prepares a one-time link first.</p>
+      <div class="btn-row">
+        <button id="signin" class="btn btn-primary" type="button" hidden>Sign in with Google</button>
+        <button id="start" class="btn btn-primary" type="button" hidden>Connect a bank</button>
+      </div>
+      <p id="msg" class="muted" role="status">Loading…</p>
+    </section>
+  </main>
+</body>
+</html>

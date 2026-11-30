@@ -25,11 +25,15 @@
 
 import * as owner from "../owner.js";
 import { renderSpending, renderAccounts } from "./widgets.js";
+import { buildSnapshot } from "./model.js";
+import { renderSettings } from "./settings.js";
+import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 
 const $ = (id) => document.getElementById(id);
 const PREFS = "finance-prefs";
 
-const state = { user: null, snap: null, raw: "", budgets: null };
+// raw: pasted snapshot text (fallback); live: synced Plaid data; cfg: the owner's rules (private/finance_config).
+const state = { user: null, snap: null, raw: "", budgets: null, live: null, cfg: null, status: null, hasToken: false };
 
 // ---------- formatting ----------
 
@@ -157,17 +161,26 @@ function render() {
   $("content").hidden = !s;
   if (!s) return;
 
+  if (!s.personal.length) {
+    $("empty").hidden = false;
+    $("content").hidden = true;
+    $("empty").querySelector("p").textContent = "Your banks are linked, but there isn't a full month of history before the target month yet, or no account is marked personal. Check Settings → Accounts.";
+    return;
+  }
+
   const prefs = loadPrefs();
   const sinceSel = $("since");
-  if (!sinceSel.options.length || sinceSel.dataset.for !== s.asOf) {
+  const sig = `${s.asOf}|${s.personal.length}|${s.carrySince}|${s.spread}`;
+  if (!sinceSel.options.length || sinceSel.dataset.for !== sig) {
     sinceSel.replaceChildren(
       ...s.personal.map((r, i) => new Option(i === 0 ? `${r.m} (all data)` : r.m, String(i))),
       new Option("Don't carry over", "none"),
     );
-    sinceSel.dataset.for = s.asOf;
-    const def = prefs.since ?? String(Math.max(0, s.personal.findIndex((r) => r.m === s.carrySince)));
+    sinceSel.dataset.for = sig;
+    const fromSnap = s.carrySince === "none" ? "none" : String(Math.max(0, s.personal.findIndex((r) => r.m === s.carrySince)));
+    const def = s.live ? fromSnap : (prefs.since ?? fromSnap);
     sinceSel.value = [...sinceSel.options].some((o) => o.value === def) ? def : "0";
-    $("spread").value = String(prefs.spread ?? 1);
+    $("spread").value = String(s.live ? s.spread || 1 : (prefs.spread ?? 1));
   }
   const sinceIdx = sinceSel.value === "none" ? null : +sinceSel.value;
   const spread = +$("spread").value || 1;
@@ -355,11 +368,47 @@ function parseSnapshot(text) {
   return s;
 }
 
-async function loadSnapshot() {
-  const doc = await owner.readDoc("private", "finance");
+// Synced data (if the finance sync has run) wins over a pasted snapshot.
+async function loadData() {
+  const [doc, cfg, index, status] = await Promise.all([
+    owner.readDoc("private", "finance"),
+    readJsonDoc("finance_config"),
+    readJsonDoc("fin_index"),
+    readJsonDoc("fin_status"),
+  ]);
   state.raw = doc?.snapshot || "";
+  state.cfg = cfg || {};
+  state.status = status;
+  state.live = null;
+  if (index?.months?.length) {
+    const [accounts, debts, ...txs] = await Promise.all([
+      readJsonDoc("fin_accounts"),
+      readJsonDoc("fin_debts"),
+      ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
+    ]);
+    state.live = {
+      accounts: accounts || [],
+      debts: debts || [],
+      months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
+      syncedAt: index.syncedAt,
+      status,
+    };
+  } else if (status && (await readJsonDoc("fin_accounts"))?.length) {
+    state.live = { accounts: await readJsonDoc("fin_accounts"), debts: [], months: {}, syncedAt: status.finishedAt, status };
+  }
+  rebuild();
+}
+
+function rebuild() {
   state.snap = null;
-  if (state.raw) {
+  if (state.live) {
+    try {
+      state.snap = buildSnapshot(state.live, state.cfg);
+    } catch (err) {
+      console.error(err);
+      $("importMsg").textContent = `Couldn't work out the numbers: ${err.message}`;
+    }
+  } else if (state.raw) {
     try {
       state.snap = parseSnapshot(state.raw);
     } catch (err) {
@@ -368,28 +417,19 @@ async function loadSnapshot() {
   }
 }
 
+async function saveConfig(next) {
+  await owner.writeDoc("private", "finance_config", { json: JSON.stringify(next) });
+  state.cfg = next;
+  rebuild();
+}
+
 async function saveSnapshot(text) {
   const s = parseSnapshot(text);
   const pretty = JSON.stringify(s, null, 2);
   if (state.raw) await owner.writeDoc("private", "finance_prev", { snapshot: state.raw });
   await owner.writeDoc("private", "finance", { snapshot: pretty });
   state.raw = pretty;
-  state.snap = s;
-}
-
-function claudeRequest() {
-  const rules = (state.snap?.rules || []).map((r) => `- ${r}`).join("\n");
-  return [
-    "Using my linked financial accounts, build an updated snapshot for my finance dashboard with data through today.",
-    "Keep exactly the same JSON structure and field names as the current snapshot below. Update every balance, the ledgers (add the new month when one starts), the category table, contributions, alerts, the pay forecast and the 'next' month. Keep the rules unless I've told you they changed, and set asOf to the time of the data.",
-    'Also fill these fields for the Spending and Accounts tabs (Plaid categories; spend = purchases + pending − refunds by purchase date, no transfers or card payments, loan payments count; income = only transactions tagged as income): spending: { months: [{ key: "YYYY-MM", spend, count, income }] for the last 12 months, categories: { "YYYY-MM": [{ cat, amount, count, subs: [{ n, amount }] }] }, merchants: { "YYYY-MM": [{ name, amount, count }] } (top 25), daily: { "YYYY-MM": [{ day, amount, cats: { "<cat>": amount } }] } (last 3 months) }, recurring: [{ name, amount, kind: "subscription" | "bill", freq, next: "YYYY-MM-DD" }], allAccounts: [{ name, institution, type: "checking" | "savings" | "credit" | "brokerage" | "retirement" | "loan", balance, balanceKind: "available" | "current" }], debts: [{ name, institution, balance, apr, minPayment, due }].',
-    rules ? `Rules:\n${rules}` : "",
-    "Reply with only the JSON in one ```json code block.",
-    "Current snapshot:",
-    "```json\n" + (state.raw || "{}") + "\n```",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  rebuild();
 }
 
 // ---------- views & sign-in ----------
@@ -405,9 +445,11 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#update": "update", "#spending": "spending", "#accounts": "accounts" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
+    $("manual").open = !state.live && !state.raw;
+    drawSettings();
     show("update");
   } else if (view !== "dash") {
     renderTab(view);
@@ -417,6 +459,23 @@ function route() {
     show("dash");
   }
   window.scrollTo(0, 0);
+}
+
+function drawSettings() {
+  renderSettings($("settingsRoot"), {
+    cfg: state.cfg,
+    accounts: state.live?.accounts || [],
+    status: state.status,
+    hasToken: state.hasToken,
+    months: Object.keys(state.live?.months || {}).sort(),
+    save: (next) => saveConfig(next),
+    dispatch: async (task, progress) => {
+      const st = await runAndWait(task, progress);
+      await loadData();
+      drawSettings();
+      $("syncMsg").textContent = st.state === "ok" ? "Synced." : st.state === "partial" ? "Synced, but some banks failed (see above)." : `The sync failed: ${st.message || "see the Actions tab"}.`;
+    },
+  });
 }
 
 // Spending and Accounts tabs keep their own options (per browser) and re-render on change.
@@ -436,7 +495,7 @@ function renderTab(view) {
   const draw = () => {
     const root = $(view);
     if (!state.snap) {
-      root.innerHTML = `<div class="panel"><p>No numbers yet. Open <a href="admin/finance/#update">Update numbers</a> first.</p></div>`;
+      root.innerHTML = `<div class="panel"><p>No numbers yet. Open <a href="admin/finance/#settings">Settings</a> to link your banks.</p></div>`;
       return;
     }
     if (view === "spending")
@@ -461,8 +520,9 @@ async function onUser(user) {
   if (!user) return gate("gate-signin");
   gate("gate-loading");
   try {
-    await loadSnapshot();
+    await loadData();
     state.budgets = await owner.readDoc("private", "finance_budgets");
+    state.hasToken = !!(await githubToken());
   } catch (err) {
     if (err?.code === "permission-denied") {
       $("gate-email").textContent = user.email ?? user.uid;
@@ -505,15 +565,16 @@ async function boot() {
   });
 
   for (const id of ["since", "spread"])
-    $(id).addEventListener("change", () => {
-      savePrefs({ since: $("since").value, spread: +$("spread").value });
+    $(id).addEventListener("change", async () => {
+      if (state.live) {
+        // Saved with the rest of the rules, so every device sees the same target.
+        const v = $("since").value;
+        const carrySince = v === "none" ? "none" : state.snap.personal[+v]?.key || "";
+        await saveConfig({ ...state.cfg, carrySince, spread: +$("spread").value }).catch(() => {});
+      } else savePrefs({ since: $("since").value, spread: +$("spread").value });
       render();
     });
 
-  $("copyPrompt").addEventListener("click", async () => {
-    await copy(claudeRequest(), "Request copied. Paste it into the Claude chat that just opened.");
-    window.open("https://claude.ai/new", "_blank", "noopener");
-  });
   $("copyJson").addEventListener("click", () => copy(state.raw || "{}", "Current snapshot copied."));
   $("restore").addEventListener("click", async () => {
     const prev = await owner.readDoc("private", "finance_prev");

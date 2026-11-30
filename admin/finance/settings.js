@@ -1,0 +1,206 @@
+// Settings tab: sync status and buttons, the Contract Income Target rules, and which account is whose.
+// Rules are saved to the owner-only doc private/finance_config; the dashboard recomputes from them at once.
+
+import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES } from "./model.js";
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const when = (iso) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "never");
+
+// ctx: { cfg, accounts, status, syncedAt, hasToken, save(cfg), dispatch(task), months: [YYYY-MM] }
+export function renderSettings(root, ctx) {
+  const cfg = withDefaults(ctx.cfg);
+  const st = ctx.status;
+  const monthOpts = (val, blank) =>
+    `<option value="">${esc(blank)}</option>` +
+    [...ctx.months]
+      .reverse()
+      .map((k) => `<option value="${k}"${k === val ? " selected" : ""}>${new Date(+k.slice(0, 4), +k.slice(5) - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" })}</option>`)
+      .join("");
+  const stateText = !st
+    ? "No sync has run yet."
+    : st.state === "running"
+      ? `Running since ${when(st.startedAt)}…`
+      : `${st.state === "ok" ? "Last sync" : st.state === "partial" ? "Last sync (some banks failed)" : "Last sync failed"}: ${when(st.finishedAt)}${st.message ? ` · ${st.message}` : ""}`;
+
+  root.innerHTML = `
+  <div class="panel">
+    <h2>Banks &amp; sync</h2>
+    <p class="muted">${esc(stateText)}</p>
+    ${
+      st?.items?.length
+        ? `<ul class="fin-banks">${st.items
+            .map((i) => `<li><b>${esc(i.institution)}</b> <span class="${i.ok ? "pos" : "neg"}">${i.ok ? "✓ synced" : `✕ ${esc(i.errors?.join(", "))}`}</span></li>`)
+            .join("")}</ul>`
+        : ""
+    }
+    <div class="btn-row">
+      <button class="btn btn-primary" type="button" id="syncNow"${ctx.hasToken ? "" : " disabled"}>Sync now</button>
+      <a class="btn" href="admin/finance/link.html">Link a bank</a>
+    </div>
+    <p class="muted fin-sub" id="syncMsg" role="status">${
+      ctx.hasToken ? "Syncs run every morning on their own. A sync takes about a minute." : 'Sync now needs your GitHub token from the <a href="admin/#projects">admin page</a>, with Actions: Read and write.'
+    }</p>
+  </div>
+
+  <form class="panel stack-form" id="rulesForm">
+    <h2>Contract income rules</h2>
+    <div class="set-grid">
+      <label>Contract rate ($/hour)<input name="rate" type="number" min="1" step="0.01" value="${esc(cfg.rate)}" required></label>
+      <label>Joint contribution each ($/month)<input name="owed" type="number" min="0" step="0.01" value="${esc(cfg.owed)}"></label>
+      <label>Your name<input name="names.you" value="${esc(cfg.names.you)}"></label>
+      <label>Partner's name<input name="names.partner" value="${esc(cfg.names.partner)}"></label>
+      <label>Partner, short ("Her", "His")<input name="names.partnerShort" value="${esc(cfg.names.partnerShort)}"></label>
+      <label>Employer name<input name="names.employer" value="${esc(cfg.names.employer)}"></label>
+    </div>
+    <fieldset><legend>Income</legend><div class="set-grid">
+      <label>Paycheck deposits contain<small class="muted">Comma-separated. Blank: anything Plaid tags as wages.</small><input name="employerMatch" value="${esc(cfg.employerMatch)}"></label>
+      <label>Paid<select name="payFrequency">${["weekly", "biweekly"].map((f) => `<option${f === cfg.payFrequency ? " selected" : ""}>${f}</option>`).join("")}</select></label>
+      <label>Expected paycheck ($)<small class="muted">Blank: the latest one.</small><input name="payAmount" type="number" min="0" step="0.01" value="${esc(cfg.payAmount ?? "")}"></label>
+      <label>Contract check deposits contain<input name="contractMatch" value="${esc(cfg.contractMatch)}"></label>
+      <label class="check"><input name="contractMultiple" type="checkbox"${cfg.contractMultiple ? " checked" : ""}> Contract checks are whole hours at the rate</label>
+      <label>Ignore other income under ($)<input name="minOther" type="number" min="0" step="0.01" value="${esc(cfg.minOther)}"></label>
+    </div></fieldset>
+    <fieldset><legend>Joint contributions</legend><div class="set-grid">
+      <label>Counts toward next month from day<input name="cutoffDay" type="number" min="1" max="31" value="${esc(cfg.cutoffDay)}"></label>
+      <label>Partner's contribution amounts ($)<small class="muted">Comma-separated. Other transfers from them are listed as other money.</small><input name="partnerAmounts" value="${esc(cfg.partnerAmounts.join(", "))}"></label>
+      <label>Transfers with partner's account contain<small class="muted">Only needed if their account isn't linked.</small><input name="partnerMatch" value="${esc(cfg.partnerMatch)}"></label>
+      <label>Your transfers to joint contain<small class="muted">Only needed if joint isn't linked.</small><input name="jointMatch" value="${esc(cfg.jointMatch)}"></label>
+    </div></fieldset>
+    <fieldset><legend>Target &amp; averages</legend><div class="set-grid">
+      <label>Target switches to next month from day<input name="planNextFromDay" type="number" min="1" max="31" value="${esc(cfg.planNextFromDay)}"></label>
+      <label>Ledger starts<select name="ledgerStart">${monthOpts(cfg.ledgerStart, "First month with data")}</select></label>
+      <label>Carry shortfalls since<select name="carrySince"><option value="none"${cfg.carrySince === "none" ? " selected" : ""}>Don't carry over</option>${monthOpts(cfg.carrySince === "none" ? "" : cfg.carrySince, "Ledger start").replace('<option value="">', '<option value=""' + (cfg.carrySince ? "" : " selected") + ">")}</select></label>
+      <label>Make up a shortfall over<select name="spread">${[1, 3, 6].map((n) => `<option value="${n}"${+cfg.spread === n ? " selected" : ""}>${n === 1 ? "1 month" : `${n} months`}</option>`).join("")}</select></label>
+      <label>Average expenses from<select name="avgFrom">${monthOpts(cfg.avgFrom, "Last 4 complete months")}</select></label>
+      <label>through<select name="avgTo">${monthOpts(cfg.avgTo, "Last 4 complete months")}</select></label>
+    </div>
+    <label>One-off charges to leave out of the projection<small class="muted">One per line: month, then text from the charge. Example: 2026-10, Car dealer</small>
+      <textarea name="oneOffs" rows="3" spellcheck="false">${esc(cfg.oneOffs.map((o) => `${o.month}, ${o.match}`).join("\n"))}</textarea></label>
+    </fieldset>
+    <fieldset><legend>Spending</legend><div class="set-grid">
+      <label>Spending tab covers<select name="spendingScope">${[["household", "Personal + joint"], ["personal", "Personal only"], ["joint", "Joint only"], ["all", "Every linked account"]].map(([v, t]) => `<option value="${v}"${v === cfg.spendingScope ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label>Plaid categories that aren't spending<small class="muted">Comma-separated codes (primary or detailed).</small><input name="notSpending" value="${esc(cfg.notSpending.join(", "))}"></label>
+    </div></fieldset>
+    <div class="btn-row"><button class="btn btn-primary" type="submit">Save rules</button><button class="btn" type="button" id="resetRules">Reset to defaults</button></div>
+    <p class="error" role="alert" id="rulesMsg"></p>
+  </form>
+
+  <form class="panel stack-form" id="rolesForm">
+    <h2>Accounts</h2>
+    <p class="muted fin-sub">Say whose each account is. Personal and joint accounts feed the ledgers; savings &amp; investments are tracked as balances only.</p>
+    ${
+      ctx.accounts.length
+        ? `<div class="fin-scroll"><table class="set-roles"><tr><th>Account</th><th>Kind</th><th>Whose</th><th>Show as</th></tr>${ctx.accounts
+            .map(
+              (a) => `<tr><td>${esc(a.institution)} · ${esc(a.name)}${a.mask ? ` ••${esc(a.mask)}` : ""}</td><td class="muted">${esc(accountType(a))}</td>
+          <td><select name="role:${esc(a.id)}">${["unassigned", ...Object.keys(ROLE_NAMES)].map((r) => `<option value="${r}"${roleOf(a, cfg) === r ? " selected" : ""}>${r === "unassigned" ? "Not set" : ROLE_NAMES[r]}</option>`).join("")}</select></td>
+          <td><input name="label:${esc(a.id)}" value="${esc(cfg.roles[a.id]?.label || "")}" placeholder="${esc(a.name)}${a.mask ? ` ••${esc(a.mask)}` : ""}"></td></tr>`,
+            )
+            .join("")}</table></div>
+          <div class="btn-row"><button class="btn btn-primary" type="submit">Save accounts</button></div>`
+        : `<p class="muted">Accounts appear here after you link a bank and the first sync finishes.</p>`
+    }
+    <p class="error" role="alert" id="rolesMsg"></p>
+  </form>
+
+  <details class="panel">
+    <summary>Back up or restore settings</summary>
+    <p class="muted fin-sub">Your rules and account choices as JSON. Paste a copy back and press Restore.</p>
+    <textarea id="cfgJson" rows="8" spellcheck="false">${esc(JSON.stringify(ctx.cfg || {}, null, 2))}</textarea>
+    <div class="btn-row"><button class="btn" type="button" id="cfgRestore">Restore</button></div>
+    <p class="error" role="alert" id="cfgMsg"></p>
+  </details>`;
+
+  const q = (s) => root.querySelector(s);
+  const save = async (next, msgEl, ok) => {
+    msgEl.className = "muted";
+    msgEl.textContent = "Saving…";
+    try {
+      await ctx.save(next);
+      msgEl.textContent = ok;
+    } catch (err) {
+      msgEl.className = "error";
+      msgEl.textContent = err?.message || String(err);
+    }
+  };
+
+  q("#rulesForm").onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const num = (k, d) => (f.get(k) === "" || f.get(k) == null ? d : +f.get(k));
+    const next = {
+      ...ctx.cfg,
+      rate: num("rate", DEFAULT_CONFIG.rate),
+      owed: num("owed", 0),
+      names: { you: f.get("names.you"), partner: f.get("names.partner"), partnerShort: f.get("names.partnerShort"), employer: f.get("names.employer") },
+      employerMatch: f.get("employerMatch").trim(),
+      payFrequency: f.get("payFrequency"),
+      payAmount: num("payAmount", null),
+      contractMatch: f.get("contractMatch").trim(),
+      contractMultiple: f.get("contractMultiple") === "on",
+      minOther: num("minOther", 0),
+      cutoffDay: num("cutoffDay", 27),
+      partnerAmounts: f.get("partnerAmounts").split(",").map((s) => +s.trim()).filter((n) => n > 0),
+      partnerMatch: f.get("partnerMatch").trim(),
+      jointMatch: f.get("jointMatch").trim(),
+      planNextFromDay: num("planNextFromDay", 27),
+      ledgerStart: f.get("ledgerStart"),
+      carrySince: f.get("carrySince"),
+      spread: num("spread", 1),
+      avgFrom: f.get("avgFrom"),
+      avgTo: f.get("avgTo"),
+      oneOffs: f
+        .get("oneOffs")
+        .split("\n")
+        .map((l) => l.split(","))
+        .filter((p) => /^\d{4}-\d{2}$/.test(p[0]?.trim()) && p[1]?.trim())
+        .map(([m, ...rest]) => ({ month: m.trim(), match: rest.join(",").trim() })),
+      spendingScope: f.get("spendingScope"),
+      notSpending: f.get("notSpending").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
+    };
+    if ((next.avgFrom && !next.avgTo) || (!next.avgFrom && next.avgTo) || (next.avgFrom && next.avgFrom > next.avgTo)) {
+      q("#rulesMsg").className = "error";
+      q("#rulesMsg").textContent = "Pick both average months, the first no later than the second.";
+      return;
+    }
+    save(next, q("#rulesMsg"), "Saved. The dashboard uses these rules now.");
+  };
+  q("#resetRules").onclick = () => {
+    const { roles } = ctx.cfg || {};
+    save({ roles: roles || {} }, q("#rulesMsg"), "Rules reset to defaults (account choices kept).");
+  };
+  q("#rolesForm").onsubmit = (e) => {
+    e.preventDefault();
+    const roles = {};
+    for (const a of ctx.accounts) {
+      const r = e.target.elements[`role:${a.id}`].value,
+        l = e.target.elements[`label:${a.id}`].value.trim();
+      if (r !== "unassigned" || l) roles[a.id] = { role: r === "unassigned" ? undefined : r, label: l || undefined };
+    }
+    save({ ...ctx.cfg, roles: JSON.parse(JSON.stringify(roles)) }, q("#rolesMsg"), "Saved.");
+  };
+  q("#cfgRestore").onclick = () => {
+    let next;
+    try {
+      next = JSON.parse(q("#cfgJson").value);
+      if (typeof next !== "object" || Array.isArray(next)) throw new Error("not an object");
+    } catch (err) {
+      q("#cfgMsg").textContent = `That isn't valid settings JSON: ${err.message}`;
+      return;
+    }
+    save(next, q("#cfgMsg"), "Restored.");
+  };
+  const syncBtn = q("#syncNow");
+  syncBtn.onclick = async () => {
+    syncBtn.disabled = true;
+    const msg = q("#syncMsg");
+    msg.textContent = "Starting the sync…";
+    try {
+      await ctx.dispatch("sync", (t) => (msg.textContent = t));
+    } catch (err) {
+      msg.textContent = err?.message || String(err);
+    }
+    syncBtn.disabled = false;
+  };
+}
