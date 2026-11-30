@@ -1,0 +1,46 @@
+# Private finance dashboard (/admin/finance/): copies the owner's Plaid data into the owner-only Firestore docs.
+# Runs every morning and when the dashboard's "Sync now" or "Link a bank" starts it. This repo is public, so its logs
+# are too: the script prints only step names and Plaid error codes, never names, amounts or balances.
+# Setup (secrets, Plaid, Firebase service account): README.md → "Finance dashboard".
+name: Finance sync
+
+on:
+  schedule:
+    - cron: "41 12 * * *" # about 4:41 AM Pacific
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "sync, link (make a Plaid Link token) or exchange (finish linking a bank, then sync)"
+        type: choice
+        options: [sync, link, exchange]
+        default: sync
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finance-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # Never on forks: they have no secrets and no business touching the owner's data.
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/finance
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sync
+        run: node scripts/finance/sync.mjs
+        env:
+          TASK: ${{ inputs.task || 'sync' }}
+          PLAID_CLIENT_ID: ${{ secrets.PLAID_CLIENT_ID }}
+          PLAID_SECRET: ${{ secrets.PLAID_SECRET }}
+          PLAID_ENV: ${{ vars.PLAID_ENV || 'production' }}
+          PLAID_REDIRECT_URI: ${{ vars.PLAID_REDIRECT_URI }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

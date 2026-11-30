@@ -129,6 +129,9 @@ sets them up the first time.
   "Keep the summary in sync with the project's README" to write them by hand instead. Publishing makes one commit to
   `main` through the GitHub API, which redeploys the site.
 
+- **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): contract income target, spending, accounts
+  and settings. See [Finance dashboard](#finance-dashboard).
+
 All projects needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
 this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
 `private/github` (so any device picks it up after Google sign-in), kept in memory while the page is open, and only
@@ -142,6 +145,35 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
 3. Firestore Database → Create database (production mode).
 4. Project settings → Your apps → Web → register, and put the `firebaseConfig` values in `assets/firebase-config.js`.
 5. Open `/admin/`, sign in with Google, copy the rules it shows into Firestore → Rules, Publish, then "Check again".
+
+## Finance dashboard
+
+`/admin/finance/` is private: the page holds no numbers, and everything it shows comes from owner-only Firestore docs.
+
+- **Sync**: [`finance-sync.yml`](.github/workflows/finance-sync.yml) runs [`scripts/finance/sync.mjs`](scripts/finance/sync.mjs)
+  every morning and when Settings → **Sync now** starts it. It reads every linked bank through Plaid and writes
+  `private/fin_accounts`, `private/fin_tx_YYYY-MM` (24 months), `private/fin_debts`, `private/fin_index` and
+  `private/fin_status`. Plaid access tokens live in `secret/plaid`, which no rule allows, so only the workflow's
+  service account can read it. The workflow log prints step names and Plaid error codes only, since this repo is public.
+- **Rules**: Settings saves the Contract Income Target rules and each account's role (personal, joint, partner's,
+  savings) to `private/finance_config`. [`model.js`](admin/finance/model.js) turns the synced data plus those rules into
+  everything on the page, in the browser, so a rule change shows at once. Budget limits are in `private/finance_budgets`.
+- **Linking a bank**: [`link.html`](admin/finance/link.html) asks the workflow for a Plaid Link token
+  (`private/plaid_link`), opens Plaid Link, saves the public token, and starts the workflow again to exchange it and sync.
+  It is also the OAuth return page for banks that sign in on their own site.
+- Before any bank is linked, a hand-pasted snapshot (`private/finance`) can fill the Contract target tab.
+
+### Finance setup
+
+1. Plaid: create an account at [dashboard.plaid.com](https://dashboard.plaid.com/), request Production access, and add
+   `https://patmendus.com/admin/finance/link.html` under Developers → API → Allowed redirect URIs.
+2. Firebase console → Project settings → Service accounts → **Generate new private key**.
+3. This repo → Settings → Secrets and variables → Actions:
+   - Secrets: `PLAID_CLIENT_ID`, `PLAID_SECRET`, `FIREBASE_SERVICE_ACCOUNT` (the whole key file's JSON).
+   - Variables: `PLAID_ENV` (`production` or `sandbox`; default production), `PLAID_REDIRECT_URI`
+     (`https://patmendus.com/admin/finance/link.html`).
+4. Give the admin's GitHub token **Actions: Read and write** too, so the page can start the workflow.
+5. Open `/admin/finance/` → Settings → **Link a bank** for each institution, then set each account's role and save the rules.
 
 ## Run locally
 

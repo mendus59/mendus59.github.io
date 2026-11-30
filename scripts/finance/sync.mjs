@@ -1,0 +1,295 @@
+// Finance sync for /admin/finance/ (run by .github/workflows/finance-sync.yml). No dependencies: Node 22's fetch and crypto.
+//
+// TASK=link      creates a Plaid Link token and saves it to private/plaid_link for the dashboard's "Link a bank" page.
+// TASK=exchange  swaps the public token that page saved for an access token, keeps it in secret/plaid, then syncs.
+// TASK=sync      (default, daily) copies accounts, 24 months of transactions and debt details into owner-only docs:
+//                private/fin_accounts, private/fin_tx_YYYY-MM, private/fin_debts, private/fin_index, private/fin_status.
+//
+// Every number stays out of the logs: this repo is public, so the log shows only step names and Plaid error codes.
+// Firestore is reached with a service account, which bypasses the security rules; "secret/plaid" has no rule at all,
+// so no browser (not even the owner's) can read the access tokens.
+
+import { createSign } from "node:crypto";
+
+const env = process.env;
+const TASK = env.TASK || "sync";
+const PLAID_HOST = { production: "https://production.plaid.com", sandbox: "https://sandbox.plaid.com" }[env.PLAID_ENV || "production"];
+const HISTORY_DAYS = 730;
+
+const log = (msg) => console.log(msg);
+
+if (!env.PLAID_CLIENT_ID || !env.PLAID_SECRET || !env.FIREBASE_SERVICE_ACCOUNT) {
+  log("Finance sync isn't set up yet (missing secrets). Nothing to do.");
+  process.exit(0);
+}
+if (!PLAID_HOST) {
+  log("PLAID_ENV must be production or sandbox.");
+  process.exit(1);
+}
+
+// ---------- Firestore over REST, as the service account ----------
+
+const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
+const DB = `https://firestore.googleapis.com/v1/projects/${sa.project_id}/databases/(default)/documents`;
+let accessToken = null;
+
+async function googleToken() {
+  if (accessToken) return accessToken;
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({
+    iss: sa.client_email,
+    scope: "https://www.googleapis.com/auth/datastore",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600,
+  })}`;
+  const sig = createSign("RSA-SHA256").update(unsigned).sign(sa.private_key, "base64url");
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${sig}` }),
+  });
+  if (!res.ok) throw new Error(`Google sign-in for the service account failed (HTTP ${res.status}).`);
+  accessToken = (await res.json()).access_token;
+  return accessToken;
+}
+
+async function fs(method, path, body) {
+  const res = await fetch(`${DB}/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${await googleToken()}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 404 && method === "GET") return null;
+  if (!res.ok) throw new Error(`Firestore ${method} ${path.split("/")[0]}/… failed (HTTP ${res.status}).`);
+  return res.status === 204 ? null : res.json();
+}
+
+const stamp = () => ({ updatedAt: { timestampValue: new Date().toISOString() } });
+
+// Docs this script owns hold one field, "json", so nested data needs no Firestore type mapping.
+async function readJson(path) {
+  const doc = await fs("GET", path);
+  const s = doc?.fields?.json?.stringValue;
+  return s ? JSON.parse(s) : null;
+}
+const writeJson = (path, data) => fs("PATCH", path, { fields: { json: { stringValue: JSON.stringify(data) }, ...stamp() } });
+
+// private/plaid_link is shared with the browser, which writes plain string fields.
+async function readFields(path) {
+  const doc = await fs("GET", path);
+  return Object.fromEntries(Object.entries(doc?.fields || {}).map(([k, v]) => [k, v.stringValue ?? v.timestampValue ?? null]));
+}
+const writeFields = (path, obj) =>
+  fs("PATCH", path, { fields: { ...Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, { stringValue: String(v) }])), ...stamp() } });
+
+// ---------- Plaid ----------
+
+class PlaidError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function plaid(path, body) {
+  const res = await fetch(`${PLAID_HOST}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Plaid-Version": "2020-09-14" },
+    body: JSON.stringify({ client_id: env.PLAID_CLIENT_ID, secret: env.PLAID_SECRET, ...body }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new PlaidError(data.error_code || `HTTP_${res.status}`);
+  return data;
+}
+
+const isoDay = (d) => d.toISOString().slice(0, 10);
+
+// ---------- status ----------
+
+const status = { task: TASK, state: "running", startedAt: new Date().toISOString(), items: [] };
+const saveStatus = () => writeJson("private/fin_status", status);
+
+// ---------- tasks ----------
+
+async function link() {
+  const body = {
+    client_name: "Pat's dashboard",
+    user: { client_user_id: "owner" },
+    products: ["transactions"],
+    optional_products: ["liabilities", "investments"],
+    transactions: { days_requested: HISTORY_DAYS },
+    country_codes: ["US"],
+    language: "en",
+  };
+  if (env.PLAID_REDIRECT_URI) body.redirect_uri = env.PLAID_REDIRECT_URI;
+  const { link_token, expiration } = await plaid("/link/token/create", body);
+  await writeFields("private/plaid_link", { linkToken: link_token, expiration, state: "ready" });
+  log("Link token ready.");
+}
+
+async function exchange() {
+  const pending = await readFields("private/plaid_link");
+  if (!pending.publicToken) {
+    log("No bank waiting to be linked.");
+    return;
+  }
+  const { access_token, item_id } = await plaid("/item/public_token/exchange", { public_token: pending.publicToken });
+  const secret = (await readJson("secret/plaid")) || { items: [] };
+  secret.items = secret.items.filter((i) => i.itemId !== item_id);
+  secret.items.push({ itemId: item_id, accessToken: access_token, institution: pending.institution || "Bank", linkedAt: isoDay(new Date()) });
+  await writeJson("secret/plaid", secret);
+  await writeFields("private/plaid_link", { state: "linked", institution: pending.institution || "Bank" });
+  log("Bank linked.");
+}
+
+async function getTransactions(token) {
+  const end = new Date();
+  const start = new Date(Date.now() - HISTORY_DAYS * 864e5);
+  const out = [];
+  for (let offset = 0; ; ) {
+    const r = await plaid("/transactions/get", {
+      access_token: token,
+      start_date: isoDay(start),
+      end_date: isoDay(end),
+      options: { count: 500, offset, include_personal_finance_category: true },
+    });
+    out.push(...r.transactions);
+    offset += r.transactions.length;
+    if (offset >= r.total_transactions || !r.transactions.length) break;
+  }
+  return out;
+}
+
+async function sync() {
+  const secret = (await readJson("secret/plaid")) || { items: [] };
+  if (!secret.items.length) {
+    log("No banks linked yet.");
+    status.message = "No banks linked yet.";
+    return;
+  }
+  const accounts = [];
+  const txByMonth = new Map();
+  const debts = [];
+  const prevIndex = (await readJson("private/fin_index")) || {};
+
+  for (const [n, item] of secret.items.entries()) {
+    const st = { institution: item.institution, itemId: item.itemId, ok: true, errors: [] };
+    status.items.push(st);
+    log(`Bank ${n + 1} of ${secret.items.length}…`);
+    let accts = [];
+    try {
+      accts = (await plaid("/accounts/get", { access_token: item.accessToken })).accounts;
+      for (const a of accts)
+        accounts.push({
+          id: a.account_id,
+          itemId: item.itemId,
+          institution: item.institution,
+          name: a.name,
+          officialName: a.official_name,
+          mask: a.mask,
+          type: a.type,
+          subtype: a.subtype,
+          available: a.balances.available,
+          current: a.balances.current,
+          limit: a.balances.limit,
+        });
+    } catch (e) {
+      st.ok = false;
+      st.errors.push(`accounts: ${e.code || "failed"}`);
+      log(`  accounts: ${e.code || "failed"}`);
+      continue;
+    }
+    try {
+      for (const t of await getTransactions(item.accessToken)) {
+        const day = t.authorized_date || t.date;
+        const key = day.slice(0, 7);
+        if (!txByMonth.has(key)) txByMonth.set(key, []);
+        txByMonth.get(key).push({
+          id: t.transaction_id,
+          a: t.account_id,
+          amt: t.amount, // positive = money out, as Plaid sends it
+          d: day,
+          pd: t.date,
+          n: t.name,
+          m: t.merchant_name || null,
+          p: t.pending || false,
+          c1: t.personal_finance_category?.primary || null,
+          c2: t.personal_finance_category?.detailed || null,
+        });
+      }
+      st.transactionsAt = new Date().toISOString();
+    } catch (e) {
+      // Investment-only or retirement logins don't offer transactions; that's fine.
+      if (!["PRODUCTS_NOT_SUPPORTED", "NO_ACCOUNTS", "PRODUCT_NOT_ENABLED"].includes(e.code)) {
+        st.ok = false;
+        st.errors.push(`transactions: ${e.code}`);
+      }
+      log(`  transactions: ${e.code}`);
+    }
+    try {
+      const { liabilities } = await plaid("/liabilities/get", { access_token: item.accessToken });
+      for (const c of liabilities.credit || [])
+        debts.push({
+          account: c.account_id,
+          kind: "credit",
+          apr: c.aprs?.find((x) => x.apr_type === "purchase_apr")?.apr_percentage ?? c.aprs?.[0]?.apr_percentage ?? null,
+          minPayment: c.minimum_payment_amount,
+          due: c.next_payment_due_date,
+        });
+      for (const m of liabilities.mortgage || [])
+        debts.push({ account: m.account_id, kind: "mortgage", apr: m.interest_rate?.percentage ?? null, minPayment: m.next_monthly_payment, due: m.next_payment_due_date });
+      for (const s of liabilities.student || [])
+        debts.push({ account: s.account_id, kind: "student", apr: s.interest_rate_percentage, minPayment: s.minimum_payment_amount, due: s.next_payment_due_date });
+    } catch (e) {
+      log(`  debt details: ${e.code}`);
+    }
+    // Keep the previous transactions for a bank whose transactions failed this time.
+    if (st.errors.some((x) => x.startsWith("transactions"))) st.keepOld = true;
+  }
+
+  // If a bank's transactions failed, carry its old ones forward rather than dropping them.
+  const failed = new Set(status.items.filter((s) => s.keepOld).map((s) => s.itemId));
+  if (failed.size && prevIndex.months) {
+    const oldAccounts = (await readJson("private/fin_accounts")) || [];
+    const keep = new Set(oldAccounts.filter((a) => failed.has(a.itemId)).map((a) => a.id));
+    for (const key of prevIndex.months) {
+      const old = (await readJson(`private/fin_tx_${key}`)) || [];
+      const carry = old.filter((t) => keep.has(t.a));
+      if (!carry.length) continue;
+      if (!txByMonth.has(key)) txByMonth.set(key, []);
+      txByMonth.get(key).push(...carry);
+    }
+    for (const a of oldAccounts) if (failed.has(a.itemId) && !accounts.some((x) => x.id === a.id)) accounts.push({ ...a, stale: true });
+  }
+
+  const months = [...txByMonth.keys()].sort();
+  log(`Saving ${months.length} months…`);
+  for (const key of months) await writeJson(`private/fin_tx_${key}`, txByMonth.get(key).sort((a, b) => a.d.localeCompare(b.d)));
+  await writeJson("private/fin_accounts", accounts);
+  await writeJson("private/fin_debts", debts);
+  await writeJson("private/fin_index", { months, syncedAt: new Date().toISOString() });
+}
+
+// ---------- run ----------
+
+try {
+  await saveStatus();
+  if (TASK === "link") await link();
+  else if (TASK === "exchange") {
+    await exchange();
+    await sync();
+  } else await sync();
+  status.state = status.items.some((i) => !i.ok) ? "partial" : "ok";
+} catch (e) {
+  status.state = "error";
+  status.message = e instanceof PlaidError ? `Plaid: ${e.code}` : e.message;
+  log(`Failed: ${status.message}`);
+  if (TASK === "link" || TASK === "exchange") await writeFields("private/plaid_link", { state: "error", error: status.message }).catch(() => {});
+}
+status.finishedAt = new Date().toISOString();
+for (const i of status.items) delete i.keepOld;
+await saveStatus().catch(() => log("Couldn't save the status."));
+log(`Done: ${status.state}.`);
+if (status.state === "error") process.exit(1);
