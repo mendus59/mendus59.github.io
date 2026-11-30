@@ -468,7 +468,11 @@ function drawSettings() {
     status: state.status,
     hasToken: state.hasToken,
     months: Object.keys(state.live?.months || {}).sort(),
-    save: (next) => saveConfig(next),
+    jointDeposits: state.snap?.jointDeposits || [],
+    save: async (next) => {
+      await saveConfig(next);
+      drawSettings();
+    },
     dispatch: async (task, progress) => {
       const st = await runAndWait(task, progress);
       await loadData();

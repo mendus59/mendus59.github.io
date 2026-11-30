@@ -100,6 +100,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       (o) =>
         !used.has(o.id) &&
         o.id !== t.id &&
+        o.a !== t.a &&
         roles.includes(role(o.a)) &&
         Math.sign(o.amt) === sign &&
         Math.abs(Math.abs(o.amt) - Math.abs(t.amt)) < 0.005 &&
@@ -109,13 +110,25 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const partnerIn = []; // { amt, d } partner -> joint
   const partnerOut = []; // joint -> partner
   const moved = new Set(); // ids that are transfers, never spending or income
+  const how = new Map(); // joint transaction id -> how it was counted (for the Settings check)
   for (const t of txs.filter((t) => role(t.a) === "joint" && isBank(t.a)).sort((a, b) => a.d.localeCompare(b.d))) {
+    if (used.has(t.id)) continue;
     if (t.amt < 0) {
+      // Between your joint accounts (savings to checking, overdraft protection): not a contribution, not spending.
+      const twin = findMatch(t, ["joint"], 1);
+      if (twin && isBank(twin.a)) {
+        used.add(twin.id);
+        moved.add(twin.id).add(t.id);
+        how.set(t.id, `Between joint accounts (from ${accountLabel(acct.get(twin.a), cfg)})`);
+        how.set(twin.id, `Between joint accounts (to ${accountLabel(acct.get(t.a), cfg)})`);
+        continue;
+      }
       const mine = findMatch(t, ["personal"], 1);
       if (mine) {
         used.add(mine.id);
         moved.add(mine.id).add(t.id);
         youToJoint.push({ amt: -t.amt, d: t.d });
+        how.set(t.id, `From you (matched ${accountLabel(acct.get(mine.a), cfg)})`);
         continue;
       }
       const hers = findMatch(t, ["partner"], 1);
@@ -123,6 +136,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
         if (hers) used.add(hers.id);
         moved.add(t.id);
         partnerIn.push({ amt: -t.amt, d: t.d });
+        how.set(t.id, hers ? `From ${cfg.names.partner} (matched ${accountLabel(acct.get(hers.a), cfg)})` : `From ${cfg.names.partner} (text match)`);
       }
     } else {
       const hers = findMatch(t, ["partner"], -1);
@@ -130,6 +144,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
         if (hers) used.add(hers.id);
         moved.add(t.id);
         partnerOut.push({ amt: t.amt, d: t.d });
+        how.set(t.id, `Back to ${cfg.names.partner}`);
       }
     }
   }
@@ -411,6 +426,21 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     if ((a.type === "credit" || a.type === "loan") && !debts.some((d) => d.name === accountLabel(a, cfg)) && (a.current ?? 0) > 0)
       debts.push({ name: accountLabel(a, cfg), institution: a.institution, balance: r2(a.current) });
 
+  // ---- Settings check: recent money into (and transfers out of) joint bank accounts, and how each was counted ----
+  const since90 = cfg.checkSince === "ledger" ? `${firstKey}-01` : new Date(now.getTime() - 90 * 864e5).toISOString().slice(0, 10);
+  const jointDeposits = txs
+    .filter((t) => role(t.a) === "joint" && isBank(t.a) && t.d >= since90 && (t.amt < 0 || (t.c1 || "").startsWith("TRANSFER")))
+    .sort((a, b) => b.d.localeCompare(a.d))
+    .map((t) => {
+      let counted = how.get(t.id);
+      if (!counted) {
+        if (t.amt < 0 && t.c1 === "INCOME") counted = "Joint income";
+        else if (t.amt < 0 && !notSpending.has(t.c1) && !notSpending.has(t.c2)) counted = "Refund (lowers joint spending)";
+        else counted = "Not counted";
+      }
+      return { d: t.d, amt: -t.amt, text: [t.n, t.m].filter(Boolean).join(" · "), cat: t.c2 || t.c1 || "", account: accountLabel(acct.get(t.a), cfg), counted };
+    });
+
   // ---- assemble ----
   const N = cfg.names;
   const carryKey = cfg.carrySince === "none" ? "none" : cfg.carrySince || ledgerKeys[0];
@@ -470,6 +500,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     recurring,
     allAccounts,
     debts,
+    jointDeposits,
   };
 }
 
