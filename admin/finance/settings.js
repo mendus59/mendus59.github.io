@@ -5,6 +5,7 @@ import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES, BALANCE_
 const money0 = (v) => "$" + Math.round(+v || 0).toLocaleString("en-US");
 const money2 = (v) => (v < 0 ? "−$" : "$") + Math.abs(+v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { MANUAL_KINDS, isDebtKind } from "./networth.js";
+import { rulesToText, textToRules, parseAmazonOrders } from "./categorize.js";
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -120,6 +121,33 @@ export function renderSettings(root, ctx) {
     <p class="error" role="alert" id="manualMsg"></p>
   </form>
 
+  <form class="panel stack-form" id="catForm">
+    <h2>Categories &amp; Amazon</h2>
+    <p class="muted fin-sub">Rules run before Plaid's categories count. One per line: the category, a colon, then words from the charge, separated by commas.</p>
+    <label>Category rules<small class="muted">Example: Subscriptions: prime video channels, netflix</small><textarea name="catRules" rows="4">${esc(rulesToText(cfg.catRules))}</textarea></label>
+    <h3>Amazon</h3>
+    <p class="muted fin-sub">Plaid only sees "Amazon" and a total. Upload your order history and each Amazon charge is matched to its shipment by amount and date, then split by the item rules below. Repeating items, like channel subscriptions or Subscribe &amp; Save, then show up under Subscriptions.</p>
+    <label>Item rules<small class="muted">Example: Household: detergent, air filter</small><textarea name="amazonRules" rows="4">${esc(rulesToText(cfg.amazonRules))}</textarea></label>
+    <label>Category for other Amazon items<small class="muted">Blank keeps Plaid's (usually General merchandise).</small><input name="amazonDefault" value="${esc(cfg.amazonDefault || "")}" placeholder="e.g. Personal"></label>
+    <div class="btn-row"><button class="btn btn-primary" type="submit">Save rules</button></div>
+    <p class="error" role="alert" id="catMsg"></p>
+    <label>Order history files<small class="muted">On Amazon: Account → Request your data → Your Orders. When the email arrives, unzip it and pick <b>Retail.OrderHistory.1.csv</b> (and <b>Digital Items.csv</b> from Digital-Ordering for Prime Video channels and other digital orders). Read in this browser; only order ids, dates, item names and amounts are saved, never addresses or card details.</small><input type="file" id="amazonFile" accept=".csv,text/csv" multiple></label>
+    <p class="muted fin-sub" id="amazonStatus">${
+      ctx.amazon?.orders
+        ? `${ctx.amazon.orders.toLocaleString()} orders saved${ctx.amazon.range ? `, ${esc(ctx.amazon.range[0])} to ${esc(ctx.amazon.range[1])}` : ""}${ctx.amazon.importedAt ? ` (uploaded ${esc(ctx.amazon.importedAt.slice(0, 10))})` : ""}. Matched ${ctx.amazon.matched} of ${ctx.amazon.amazonCharges} Amazon charges.`
+        : "No order history uploaded yet."
+    }</p>
+    ${
+      ctx.amazon?.unmatched?.length
+        ? `<details><summary>Amazon charges with no matching order (${ctx.amazon.unmatched.length}${ctx.amazon.unmatched.length >= 50 ? "+" : ""})</summary><div class="fin-scroll"><table class="set-roles"><tr><th>Date</th><th>Amount</th><th>Charge</th></tr>${ctx.amazon.unmatched
+            .slice(-50)
+            .reverse()
+            .map((u) => `<tr><td>${esc(u.d)}</td><td>${money2(u.amt)}</td><td>${esc(u.n)}</td></tr>`)
+            .join("")}</table></div><p class="muted fin-sub">Usually charges newer than your file, gift card reloads, or orders split differently than shipped. Fix these on the Spending tab.</p></details>`
+        : ""
+    }
+  </form>
+
   <div class="panel">
     <div class="viz-head"><h2>Joint deposits check</h2>
       <select id="checkSince" aria-label="Period"><option value="">Last 90 days</option><option value="ledger"${cfg.checkSince === "ledger" ? " selected" : ""}>Since the ledger start</option></select></div>
@@ -225,6 +253,32 @@ export function renderSettings(root, ctx) {
     }
     save({ ...ctx.cfg, roles: JSON.parse(JSON.stringify(roles)) }, q("#rolesMsg"), "Saved.");
   };
+  // ---- categories & Amazon ----
+  q("#catForm").onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    save({ ...ctx.cfg, catRules: textToRules(f.catRules.value), amazonRules: textToRules(f.amazonRules.value), amazonDefault: f.amazonDefault.value.trim() }, q("#catMsg"), "Saved.");
+  };
+  q("#amazonFile").onchange = async (e) => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    const st = q("#amazonStatus");
+    try {
+      st.textContent = "Reading…";
+      const byId = new Map();
+      for (const f of files) for (const o of parseAmazonOrders(await f.text())) byId.set(o.id, byId.has(o.id) ? { ...o, items: [...byId.get(o.id).items, ...o.items] } : o);
+      // Keep what the bank data covers (plus a month), so the saved doc stays small.
+      const from = ctx.months[0] ? `${ctx.months[0]}-01` : "";
+      const orders = [...byId.values()].filter((o) => !from || o.date >= from).sort((a, b) => a.date.localeCompare(b.date));
+      if (!orders.length) throw new Error("No orders in those files fall within your bank history.");
+      st.textContent = `Saving ${orders.length} orders…`;
+      await ctx.saveAmazon(orders);
+    } catch (err) {
+      st.textContent = err?.message || String(err);
+      st.classList.add("error");
+    }
+  };
+
   // ---- manual accounts ----
   const today = new Date().toISOString().slice(0, 10);
   const manual = (cfg.manual || []).map((m) => ({ ...m }));
