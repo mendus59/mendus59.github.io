@@ -8,7 +8,10 @@ import { startWorkflow, runAndWait } from "./sync.js";
 const $ = (id) => document.getElementById(id);
 const say = (t) => ($("msg").textContent = t);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const isReturn = new URLSearchParams(location.search).has("oauth_state_id");
+const params = new URLSearchParams(location.search);
+const isReturn = params.has("oauth_state_id");
+// ?mode=update&item=…: sign in to a linked bank again (Plaid update mode); nothing new is linked.
+const updateItem = params.get("mode") === "update" ? params.get("item") : null;
 
 async function linkDoc() {
   return (await owner.readDoc("private", "plaid_link")) || {};
@@ -31,9 +34,15 @@ function openPlaid(token) {
     ...(isReturn ? { receivedRedirectUri: location.href } : {}),
     onSuccess: async (publicToken, meta) => {
       try {
-        say(`Saving ${meta.institution?.name || "the bank"}…`);
-        await owner.writeDoc("private", "plaid_link", { publicToken, institution: meta.institution?.name || "Bank", state: "pending" });
-        const st = await runAndWait("exchange", (t) => say(t.replace("Syncing your banks", "Linking and syncing")));
+        const reconnect = !!updateItem || (await linkDoc()).mode === "update";
+        say(`${reconnect ? "Reconnected. Syncing" : "Saving"} ${meta.institution?.name || "the bank"}…`);
+        if (!reconnect) await owner.writeDoc("private", "plaid_link", { publicToken, institution: meta.institution?.name || "Bank", state: "pending" });
+        else await owner.writeDoc("private", "plaid_link", { state: "linked", mode: "update" });
+        const st = await runAndWait(reconnect ? "sync" : "exchange", (t) => say(reconnect ? t : t.replace("Syncing your banks", "Linking and syncing")));
+        if (reconnect) {
+          say(st.state === "error" ? `Sync failed: ${st.message || "see the Actions tab"}.` : `${meta.institution?.name || "Bank"} is reconnected and synced.`);
+          return;
+        }
         say(
           st.state === "error"
             ? `Linking failed: ${st.message || "see the Actions tab"}.`
@@ -59,8 +68,8 @@ async function start() {
   try {
     say("Asking GitHub to prepare a link…");
     // Brokerages and crypto exchanges such as Coinbase have no bank transactions; ask Plaid for investments only.
-    const mode = new URLSearchParams(location.search).get("mode") === "investments" ? "investments" : "bank";
-    await owner.writeDoc("private", "plaid_link", { state: "requested", mode });
+    const mode = updateItem ? "update" : params.get("mode") === "investments" ? "investments" : "bank";
+    await owner.writeDoc("private", "plaid_link", { state: "requested", mode, ...(updateItem ? { itemId: updateItem } : {}) });
     await startWorkflow("link");
     openPlaid(await waitForToken());
     say("Plaid is open. Pick your bank and sign in.");
@@ -82,6 +91,10 @@ async function onUser(user) {
     }
   } catch (err) {
     return say(err?.code === "permission-denied" ? "This Google account can't link banks." : err.message || String(err));
+  }
+  if (updateItem) {
+    $("start").textContent = "Sign in to the bank again";
+    document.querySelector("h1").textContent = "Reconnect a bank";
   }
   $("start").hidden = false;
   say("");
