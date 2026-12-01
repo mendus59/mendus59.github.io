@@ -206,7 +206,7 @@
       "Covers health and habits, medical history, family history and genetics, risky jobs and hobbies, driving, and life circumstances.",
       "Shows your life expectancy, survival curve, chance of reaching milestone ages and an illustrative underwriting-style class.",
       "Ranks the changeable factors costing you the most years by how much life expectancy you could gain.",
-      "Nothing leaves your browser: no backend, no analytics, and every network request is blocked.",
+      "Your answers never leave your browser: no backend, no tracking of personal data, and every network request is blocked.",
       "Download a PDF report with the full methodology and 45 references, and load it later to pick up where you left off."
     ],
     "icon": "assets/icons/myactuary.svg",
@@ -317,11 +317,11 @@
     "category": "outdoors",
     "tagline": "Live map of whale and orca sightings around Puget Sound, from public reports, hydrophones, iNaturalist, Happywhale and scientific datasets.",
     "description": [
-      "See sightings from Orca Network, Whale Alert and partners (via Acartia), iNaturalist, Happywhale (via GBIF) and OBIS on one map.",
-      "See where Orcasound hydrophone listeners heard whales.",
+      "See sightings from Orca Network, Whale Alert and partners (via Acartia), iNaturalist, Happywhale (via GBIF), OBIS and Orcasound hydrophones on one map.",
       "Filter by time range, species, orca ecotype, pod or individual (J pod, J35, T65A and more), and source.",
       "Scrub or play a timeline, in cumulative or moving-window mode.",
       "See linked tracks and a simple 3-hour movement prediction for groups on the move.",
+      "Get alerts when whales you pick are within a set drive time or distance by road and ferry, not straight-line distance.",
       "Sign in with Google or email to follow whales and keep your filters."
     ],
     "icon": "assets/icons/whaletracker.svg",
