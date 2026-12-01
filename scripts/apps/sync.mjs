@@ -273,8 +273,8 @@ async function firebaseUsers(projectId) {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      const e = new Error(`HTTP ${res.status}`);
-      e.code = res.status === 403 ? "no-access" : res.status === 404 ? "not-found" : body?.error?.status || `HTTP ${res.status}`;
+      const e = new Error(`HTTP ${res.status} ${String(body?.error?.message || "").slice(0, 160)}`);
+      e.code = res.status === 403 ? "no-access" : res.status === 404 ? "not-found" : body?.error?.message?.split(" ")[0] || `HTTP ${res.status}`;
       throw e;
     }
     const data = await res.json();
@@ -320,7 +320,10 @@ async function goatcounterVisits(days) {
       await new Promise((r) => setTimeout(r, 3000));
       continue;
     }
-    if (!res.ok) throw Object.assign(new Error(`GoatCounter HTTP ${res.status}`), { status: res.status });
+    if (!res.ok) {
+      const why = await res.text().then((t) => t.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)).catch(() => "");
+      throw Object.assign(new Error(`GoatCounter HTTP ${res.status} ${why}`), { status: res.status });
+    }
     const data = await res.json();
     for (const h of data.hits || []) {
       if (h.event) continue;
@@ -428,7 +431,7 @@ async function main() {
         app.firebase.source = override ? "set" : "detected";
       } catch (e) {
         app.firebase = { projectId, error: e.code || e.message, source: override ? "set" : "detected" };
-        log(`  Firebase users: ${e.code || e.message}`);
+        log(`  Firebase users: ${e.message}`);
       }
     }
     status.apps.push(app);
