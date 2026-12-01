@@ -182,6 +182,25 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
 4. Give the admin's GitHub token **Actions: Read and write** too, so the page can start the workflow.
 5. Open `/admin/finance/` → Settings → **Link a bank** for each institution, then set each account's role and save the rules.
 
+## App status & usage
+
+`/admin/apps/` is private and shows, for every app on the projects page (cards without `hidden`): site status,
+app visits, GitHub repo traffic, commits, forks, stars, release downloads and Firebase user accounts.
+
+- **Sync**: [`apps-sync.yml`](.github/workflows/apps-sync.yml) runs [`scripts/apps/sync.mjs`](scripts/apps/sync.mjs)
+  daily and when the tab's **Refresh now** starts it. It writes `private/apps_status` (latest numbers) and
+  `private/apps_hist_YYYY` (one entry per app per day, so GitHub's 14-day traffic window adds up to a long history).
+  Settings saved on the page go to `private/apps_config`. The log shows step names and HTTP codes only.
+- **Visits**: every app page and this site load the cookie-free [GoatCounter](https://www.goatcounter.com/) script for
+  `patmendus.goatcounter.com`; each app is counted under its own path (apps on their own domain send `host/path`).
+- **Firebase users**: the Firebase project is found in each app's live page (or set on the Settings tab). The sync
+  counts accounts with the `FIREBASE_SERVICE_ACCOUNT` service account, which needs the **Firebase Authentication
+  Viewer** role in each app's Google Cloud project. Only counts are saved, never emails or names.
+- Secrets: `APPS_GITHUB_TOKEN` (fine-grained, all repositories, **Administration: Read-only**, for traffic) and
+  `GOATCOUNTER_API_KEY` (GoatCounter API token with **Read statistics**). Variable `GOATCOUNTER_SITE` overrides the
+  site code (default `patmendus`). Without them the sync still collects everything else.
+- Local test without Firebase: `DRY_RUN=<folder> ONLY=<slug,slug> node scripts/apps/sync.mjs` writes the docs as JSON files.
+
 ## Run locally
 
 Any static server works, for example `python -m http.server` from the repo root.

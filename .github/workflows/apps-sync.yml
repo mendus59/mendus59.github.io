@@ -1,0 +1,41 @@
+# App status & usage (/admin/apps/): collects GitHub stats and traffic, site status, GoatCounter visits and Firebase
+# user counts for every app on the projects page, into owner-only Firestore docs. Runs daily (GitHub keeps traffic for
+# 14 days only, so the daily run is what builds the long history) and when the Apps tab's "Refresh now" starts it.
+# The log shows step names and HTTP codes only. Setup: README.md → "App status & usage".
+name: Apps sync
+
+on:
+  schedule:
+    - cron: "17 11 * * *" # about 3:17 AM Pacific
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: apps-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/apps
+            data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sync
+        run: node scripts/apps/sync.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          APPS_GITHUB_TOKEN: ${{ secrets.APPS_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GOATCOUNTER_API_KEY: ${{ secrets.GOATCOUNTER_API_KEY }}
+          GOATCOUNTER_SITE: ${{ vars.GOATCOUNTER_SITE || 'patmendus' }}
