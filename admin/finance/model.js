@@ -472,10 +472,10 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       debts.push({ name: accountLabel(a, cfg), institution: a.institution, balance: r2(a.current) });
 
   // ---- manual accounts and net worth ----
-  const manualAccounts = (cfg.manual || []).map((m) => estimateManual(m, txs, today));
-  const MANUAL_TYPE = { loan: "loan", credit: "credit", cash: "savings", investment: "brokerage", retirement: "retirement", property: "other", other: "other" };
+  const manualAccounts = (cfg.manual || []).map((m) => estimateManual(m, txs, today, raw.property?.[m.id]));
+  const MANUAL_TYPE = { loan: "loan", credit: "credit", cash: "savings", investment: "brokerage", retirement: "retirement", property: "other", vehicle: "other", other: "other" };
   for (const m of manualAccounts) {
-    allAccounts.push({ id: m.id, name: m.name, institution: m.institution || "Manual", type: MANUAL_TYPE[m.kind] || "other", balance: isDebtKind(m.kind) ? m.estBalance : r2(+m.balance || 0), balanceKind: "manual" });
+    allAccounts.push({ id: m.id, name: m.name, institution: m.institution || "Manual", type: MANUAL_TYPE[m.kind] || "other", balance: m.estBalance, balanceKind: m.valued ? "estimate" : "manual" });
     if (isDebtKind(m.kind))
       debts.push({ name: m.name, institution: m.institution || "Manual", balance: m.estBalance, apr: m.apr === "" ? null : m.apr, minPayment: m.paymentAmount || null, due: m.next, left: m.left, payoff: m.payoff });
   }

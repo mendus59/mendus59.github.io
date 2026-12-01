@@ -292,6 +292,46 @@ async function sync() {
   await writeJson("private/fin_balances", history);
 }
 
+// ---------- home value ----------
+// A manual "property" account with an address gets a value estimate from RentCast (free plan: 50 lookups a month).
+// Each home is looked up at most every 30 days, or when its address changes. Logs never print the address or value.
+async function homeValues() {
+  const cfg = await readJson("private/finance_config");
+  const homes = (cfg?.manual || []).filter((m) => m.kind === "property" && m.address && m.autoValue !== false);
+  if (!homes.length) return;
+  if (!env.RENTCAST_API_KEY) {
+    status.homeValue = "no key";
+    log("Home value: no RENTCAST_API_KEY secret.");
+    return;
+  }
+  const store = (await readJson("private/fin_property")) || {};
+  let calls = 0;
+  status.homeValue = "ok";
+  for (const h of homes) {
+    const cur = store[h.id];
+    if (cur && cur.address === h.address && Date.now() - Date.parse(cur.at) < 30 * 864e5) continue;
+    calls++;
+    const r = await fetch(`https://api.rentcast.io/v1/avm/value?${new URLSearchParams({ address: h.address })}`, {
+      headers: { "X-Api-Key": env.RENTCAST_API_KEY, accept: "application/json" },
+    });
+    if (!r.ok) {
+      status.homeValue = `RentCast HTTP ${r.status}`;
+      log(`Home value: HTTP ${r.status}`);
+      continue;
+    }
+    const d = await r.json();
+    if (!d.price) {
+      status.homeValue = "no estimate for that address";
+      continue;
+    }
+    const history = cur?.address === h.address ? cur.history || [] : [];
+    history.push({ d: isoDay(new Date()), value: d.price });
+    store[h.id] = { address: h.address, value: d.price, low: d.priceRangeLow ?? null, high: d.priceRangeHigh ?? null, at: new Date().toISOString(), history: history.slice(-60) };
+  }
+  if (calls) await writeJson("private/fin_property", store);
+  log(`Home value: ${calls} lookup${calls === 1 ? "" : "s"}.`);
+}
+
 // ---------- run ----------
 
 try {
@@ -301,6 +341,11 @@ try {
     await exchange();
     await sync();
   } else await sync();
+  if (TASK !== "link")
+    await homeValues().catch((e) => {
+      status.homeValue = "failed";
+      log(`Home value failed: ${e.code || e.name}`);
+    });
   status.state = status.items.some((i) => !i.ok) ? "partial" : "ok";
 } catch (e) {
   status.state = "error";

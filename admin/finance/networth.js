@@ -26,7 +26,7 @@ const addMonthsDay = (d, n) => {
 const fmtDate = (d) => (d ? `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}, ${d.slice(0, 4)}` : "—");
 const fmtMonth = (d) => (d ? `${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}` : "—");
 
-export const MANUAL_KINDS = { loan: "Loan", credit: "Credit card", cash: "Cash", investment: "Investment", retirement: "Retirement", property: "Property or vehicle", other: "Other asset" };
+export const MANUAL_KINDS = { loan: "Loan", credit: "Credit card", cash: "Cash", investment: "Investment", retirement: "Retirement", property: "House or property", vehicle: "Vehicle", other: "Other asset" };
 export const isDebtKind = (k) => k === "loan" || k === "credit";
 
 // Months to pay off balance b at monthly payment p and annual rate apr (%). null if the payment doesn't cover interest.
@@ -40,7 +40,8 @@ export function paymentsToPayOff(b, p, apr) {
 }
 
 // m: a manual account from the rules. txs: every synced transaction. Returns it with today's estimates.
-export function estimateManual(m, txs, today) {
+// valuation: the synced home value estimate for a property ({ address, value, low, high, at, history }), if any.
+export function estimateManual(m, txs, today, valuation) {
   const asOf = m.asOf || today;
   const terms = String(m.match || "")
     .split(",")
@@ -54,6 +55,8 @@ export function estimateManual(m, txs, today) {
     : [];
   let balance = +m.balance || 0;
   let interestPaid = 0;
+  const valued = m.kind === "property" && m.autoValue !== false && valuation?.value && valuation.address === m.address ? valuation : null;
+  if (valued) balance = valued.value;
   if (isDebtKind(m.kind)) {
     // Daily simple interest between payments (how most student loans work); each payment covers interest first.
     let last = asOf;
@@ -75,7 +78,7 @@ export function estimateManual(m, txs, today) {
   const next = isDebtKind(m.kind) && balance > 0 ? (m.dueDay ? nextDue(today, +m.dueDay) : lastPay ? addMonthsDay(lastPay, 1) : addMonthsDay(asOf, 1)) : null;
   const payoff = left && next ? addMonthsDay(next, left - 1) : left === 0 ? today : null;
   const interestLeft = left && payment ? r2(Math.max(0, left * payment - balance)) : left === 0 ? 0 : null;
-  return { ...m, estBalance: balance, payments, paymentAmount: payment, left, next, payoff, interestLeft, interestPaid: r2(interestPaid) };
+  return { ...m, estBalance: balance, valued, payments, paymentAmount: payment, left, next, payoff, interestLeft, interestPaid: r2(interestPaid) };
 }
 
 function nextDue(today, day) {
@@ -85,9 +88,10 @@ function nextDue(today, day) {
 
 // ---------- net worth ----------
 
+// Liquid: can be spent within days without a penalty (cash, taxable brokerage). Retirement, property and other assets aren't.
 const GROUPS = {
-  cash: { name: "Cash", asset: true },
-  investment: { name: "Investments", asset: true },
+  cash: { name: "Cash", asset: true, liquid: true },
+  investment: { name: "Investments", asset: true, liquid: true },
   retirement: { name: "Retirement", asset: true },
   property: { name: "Property & vehicles", asset: true },
   other: { name: "Other assets", asset: true },
@@ -111,13 +115,14 @@ export function netWorth({ accounts, manual, balances, txs, accountType, label, 
   bal ??= (a) => (a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0));
   const lines = [
     ...accounts.map((a) => ({ name: label(a), group: groupOf(a, accountType), value: bal(a), id: a.id, synced: true })),
-    ...manual.map((m) => ({ name: m.name, group: m.kind === "property" || m.kind === "other" ? m.kind : m.kind === "loan" || m.kind === "credit" || m.kind === "cash" || m.kind === "investment" || m.kind === "retirement" ? m.kind : "other", value: isDebtKind(m.kind) ? m.estBalance : +m.balance || 0, manual: m })),
+    ...manual.map((m) => ({ name: m.name, group: m.kind === "vehicle" ? "property" : m.kind === "property" || m.kind === "other" ? m.kind : m.kind === "loan" || m.kind === "credit" || m.kind === "cash" || m.kind === "investment" || m.kind === "retirement" ? m.kind : "other", value: m.estBalance, manual: m })),
   ];
   const signed = (l) => (GROUPS[l.group].asset ? l.value : -Math.abs(l.value));
   const assets = r2(sum(lines.filter((l) => GROUPS[l.group].asset).map((l) => l.value)));
   const liabilities = r2(sum(lines.filter((l) => !GROUPS[l.group].asset).map((l) => Math.abs(l.value))));
+  const liquid = r2(sum(lines.filter((l) => GROUPS[l.group].liquid).map((l) => l.value)));
   const groups = Object.entries(GROUPS)
-    .map(([k, g]) => ({ key: k, name: g.name, asset: g.asset, value: r2(sum(lines.filter((l) => l.group === k).map((l) => Math.abs(l.value)))), lines: lines.filter((l) => l.group === k) }))
+    .map(([k, g]) => ({ key: k, name: g.name, asset: g.asset, liquid: !!g.liquid, value: r2(sum(lines.filter((l) => l.group === k).map((l) => Math.abs(l.value)))), lines: lines.filter((l) => l.group === k) }))
     .filter((g) => g.value);
 
   // ---- history: month ends, plus recorded days ----
@@ -153,6 +158,11 @@ export function netWorth({ accounts, manual, balances, txs, accountType, label, 
     return first ? balances[first][a.id] : bal(a);
   };
   const manualAt = (m, day) => {
+    if (m.valued) {
+      // The estimate in effect on that day: the latest one before it, else the first one.
+      const h = m.valued.history || [];
+      return (h.filter((x) => x.d <= day).at(-1) || h[0])?.value ?? m.estBalance;
+    }
     if (!isDebtKind(m.kind)) return +m.balance || 0;
     if (day >= today) return m.estBalance;
     // Add back payments made after that day (rough: ignores interest).
@@ -179,7 +189,7 @@ export function netWorth({ accounts, manual, balances, txs, accountType, label, 
     return `${k}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
   };
   const history = [...months.slice(-24).map((k) => ({ ...point(monthEnd(k)), key: k })), { ...point(today), key: today.slice(0, 7), today: true }];
-  return { assets, liabilities, total: r2(assets - liabilities), groups, history, firstRecorded, rebuilt: !!months.length && (!firstRecorded || firstRecorded > monthEnd(months[0])), signed };
+  return { assets, liabilities, liquid, illiquid: r2(assets - liquid), total: r2(assets - liabilities), groups, history, firstRecorded, rebuilt: !!months.length && (!firstRecorded || firstRecorded > monthEnd(months[0])), signed };
 }
 
 // ---------- Net worth tab ----------
@@ -204,6 +214,11 @@ export function renderNetWorth(root, snap, tooltipAttrs) {
     <p class="muted fin-sub">${money(nw.assets)} in assets − ${money(nw.liabilities)} in debts${
       yearAgo ? ` · ${change >= 0 ? "up" : "down"} ${money(Math.abs(last.total - yearAgo.total))} from a year ago` : hist.length > 1 ? ` · ${last.total - first.total >= 0 ? "up" : "down"} ${money(Math.abs(change))} since ${fmtMonth(first.key + "-01")}` : ""
     }</p>
+    <div class="fin-tiles nw-tiles">
+      <div class="fin-tile"><b>${money(nw.liquid)}</b><span>Liquid assets: cash and investments</span></div>
+      <div class="fin-tile"><b>${money(nw.illiquid)}</b><span>Illiquid assets: retirement, property and other</span></div>
+      <div class="fin-tile"><b class="${nw.liquid - nw.liabilities < 0 ? "neg" : ""}">${money(nw.liquid - nw.liabilities)}</b><span>Liquid net worth: liquid assets − all debts</span></div>
+    </div>
     <div class="viz-box" id="nwChart"></div>
     <p class="fin-note">${
       nw.rebuilt
@@ -240,13 +255,14 @@ export function renderNetWorth(root, snap, tooltipAttrs) {
 
   // Groups as horizontal bars.
   const table = (asset) => {
-    const gs = nw.groups.filter((g) => g.asset === asset);
+    // Assets: liquid groups first, each labeled.
+    const gs = nw.groups.filter((g) => g.asset === asset).sort((a, b) => (b.liquid ? 1 : 0) - (a.liquid ? 1 : 0));
     const max = Math.max(1, ...gs.map((g) => g.value));
     return gs.length
       ? gs
           .map(
             (g) =>
-              `<tr class="sec"><td colspan="2">${esc(g.name)}</td><td>${money(g.value)}</td></tr>` +
+              `<tr class="sec"><td colspan="2">${esc(g.name)}${asset ? ` · ${g.liquid ? "liquid" : "illiquid"}` : ""}</td><td>${money(g.value)}</td></tr>` +
               g.lines
                 .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
                 .map(
