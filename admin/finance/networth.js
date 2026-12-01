@@ -107,8 +107,8 @@ function groupOf(a, accountType) {
 
 // accounts: synced accounts already filtered to the ones that count. manual: estimated manual accounts.
 // balances: { "YYYY-MM-DD": { accountId: balance } } recorded by the sync. txs: synced transactions.
-export function netWorth({ accounts, manual, balances, txs, accountType, label, today }) {
-  const bal = (a) => (a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0));
+export function netWorth({ accounts, manual, balances, txs, accountType, label, today, bal, overridden = () => false }) {
+  bal ??= (a) => (a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0));
   const lines = [
     ...accounts.map((a) => ({ name: label(a), group: groupOf(a, accountType), value: bal(a), id: a.id, synced: true })),
     ...manual.map((m) => ({ name: m.name, group: m.kind === "property" || m.kind === "other" ? m.kind : m.kind === "loan" || m.kind === "credit" || m.kind === "cash" || m.kind === "investment" || m.kind === "retirement" ? m.kind : "other", value: isDebtKind(m.kind) ? m.estBalance : +m.balance || 0, manual: m })),
@@ -141,13 +141,15 @@ export function netWorth({ accounts, manual, balances, txs, accountType, label, 
   }
   const valueAt = (a, day) => {
     // Recorded on or before that day? Use it. Else rebuild a bank or card balance from the transactions after it.
-    const rec = recordedDays.filter((d) => d <= day && balances[d][a.id] != null).at(-1);
+    // An account whose balance is overridden in Settings skips the recorded values, which used the automatic balance.
+    if (day >= today) return bal(a);
+    const rec = overridden(a) ? null : recordedDays.filter((d) => d <= day && balances[d][a.id] != null).at(-1);
     if (rec) return balances[rec][a.id];
     const g = groupOf(a, accountType);
     const later = (flowAfter.get(a.id) || []).filter((t) => t.d > day);
     if (g === "cash") return bal(a) + sum(later.map((t) => t.amt));
     if (g === "credit" || (g === "loan" && later.length)) return bal(a) - sum(later.map((t) => t.amt));
-    const first = recordedDays.find((d) => balances[d][a.id] != null);
+    const first = overridden(a) ? null : recordedDays.find((d) => balances[d][a.id] != null);
     return first ? balances[first][a.id] : bal(a);
   };
   const manualAt = (m, day) => {

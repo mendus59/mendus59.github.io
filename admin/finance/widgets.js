@@ -493,7 +493,7 @@ export function renderAccounts(root, snap, prefs, setPrefs) {
         <select data-p="acctSort" aria-label="Sort">${opts([["balance", "Largest first"], ["name", "A–Z"]], P.acctSort)}</select>
       </div></div>
     ${acctHtml}
-    <p class="fin-note">Bank accounts show the available balance (after pending activity); others show the current balance, which for a credit card is what you owe. Brokerage cash-management accounts may be filed under savings.</p>
+    <p class="fin-note">Bank accounts show the available balance (after pending activity); others show the current balance, which for a credit card is what you owe. Brokerage and cash-management accounts show what their investments are worth when the bank shares holdings. If an account shows the wrong balance, pick another under Settings → Accounts → Balance, or enter your own number.</p>
   </div>
 
   <div class="panel">

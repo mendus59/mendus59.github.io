@@ -1,7 +1,8 @@
 // Settings tab: sync status and buttons, the Contract Income Target rules, and which account is whose.
 // Rules are saved to the owner-only doc private/finance_config; the dashboard recomputes from them at once.
 
-import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES } from "./model.js";
+import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES, BALANCE_KINDS } from "./model.js";
+const money2 = (v) => (v < 0 ? "−$" : "$") + Math.abs(+v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { MANUAL_KINDS, isDebtKind } from "./networth.js";
 
 const esc = (s) =>
@@ -92,11 +93,16 @@ export function renderSettings(root, ctx) {
     <p class="muted fin-sub">Say whose each account is. Personal and joint accounts feed the ledgers; savings &amp; investments are tracked as balances only.</p>
     ${
       ctx.accounts.length
-        ? `<div class="fin-scroll"><table class="set-roles"><tr><th>Account</th><th>Kind</th><th>Whose</th><th>Show as</th></tr>${ctx.accounts
+        ? `<div class="fin-scroll"><table class="set-roles"><tr><th>Account</th><th>Kind</th><th>Whose</th><th>Show as</th><th>Balance</th></tr>${ctx.accounts
             .map(
               (a) => `<tr><td>${esc(a.institution)} · ${esc(a.name)}${a.mask ? ` ••${esc(a.mask)}` : ""}</td><td class="muted">${esc(accountType(a))}</td>
           <td><select name="role:${esc(a.id)}">${["unassigned", ...Object.keys(ROLE_NAMES)].map((r) => `<option value="${r}"${roleOf(a, cfg) === r ? " selected" : ""}>${r === "unassigned" ? "Not set" : ROLE_NAMES[r]}</option>`).join("")}</select></td>
-          <td><input name="label:${esc(a.id)}" value="${esc(cfg.roles[a.id]?.label || "")}" placeholder="${esc(a.name)}${a.mask ? ` ••${esc(a.mask)}` : ""}"></td></tr>`,
+          <td><input name="label:${esc(a.id)}" value="${esc(cfg.roles[a.id]?.label || "")}" placeholder="${esc(a.name)}${a.mask ? ` ••${esc(a.mask)}` : ""}"></td>
+          <td><select name="bal:${esc(a.id)}" aria-label="Balance to use">${Object.entries(BALANCE_KINDS)
+            .filter(([k]) => k !== "holdings" || a.invValue != null)
+            .map(([k, t]) => `<option value="${k}"${(cfg.roles[a.id]?.bal || "auto") === k ? " selected" : ""}>${t}${k === "available" && a.available != null ? ` (${money2(a.available)})` : k === "current" && a.current != null ? ` (${money2(a.current)})` : k === "holdings" ? ` (${money2(a.invValue)})` : ""}</option>`)
+            .join("")}</select>
+          <input name="val:${esc(a.id)}" type="number" step="0.01" aria-label="Your balance" placeholder="Your number" value="${esc(cfg.roles[a.id]?.value ?? "")}"${cfg.roles[a.id]?.bal === "own" ? "" : " hidden"}></td></tr>`,
             )
             .join("")}</table></div>
           <div class="btn-row"><button class="btn btn-primary" type="submit">Save accounts</button></div>`
@@ -198,13 +204,23 @@ export function renderSettings(root, ctx) {
     const { roles } = ctx.cfg || {};
     save({ roles: roles || {} }, q("#rulesMsg"), "Rules reset to defaults (account choices kept).");
   };
+  q("#rolesForm")?.querySelectorAll('select[name^="bal:"]').forEach((s) => {
+    s.onchange = () => {
+      const v = q("#rolesForm").elements[`val:${s.name.slice(4)}`];
+      v.hidden = s.value !== "own";
+      if (!v.hidden) v.focus();
+    };
+  });
   q("#rolesForm").onsubmit = (e) => {
     e.preventDefault();
     const roles = {};
     for (const a of ctx.accounts) {
       const r = e.target.elements[`role:${a.id}`].value,
-        l = e.target.elements[`label:${a.id}`].value.trim();
-      if (r !== "unassigned" || l) roles[a.id] = { role: r === "unassigned" ? undefined : r, label: l || undefined };
+        l = e.target.elements[`label:${a.id}`].value.trim(),
+        b = e.target.elements[`bal:${a.id}`].value,
+        v = e.target.elements[`val:${a.id}`].value;
+      if (r !== "unassigned" || l || b !== "auto")
+        roles[a.id] = { role: r === "unassigned" ? undefined : r, label: l || undefined, bal: b === "auto" ? undefined : b, value: b === "own" && v !== "" ? +v : undefined };
     }
     save({ ...ctx.cfg, roles: JSON.parse(JSON.stringify(roles)) }, q("#rolesMsg"), "Saved.");
   };
