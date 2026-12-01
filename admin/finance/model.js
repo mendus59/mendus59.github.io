@@ -171,6 +171,25 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       }
     }
   }
+  // Money moved between two of your own accounts with the same owner (overdraft protection, savings to checking):
+  // the same amount out of one and into the other within a few days. Not spending, not income.
+  const sameOwner = (r1, r2) => r1 === r2 || (["personal", "investment"].includes(r1) && ["personal", "investment"].includes(r2));
+  for (const t of txs.filter((t) => t.amt > 0 && !moved.has(t.id) && !used.has(t.id) && ["personal", "joint", "investment"].includes(role(t.a))).sort((a, b) => a.d.localeCompare(b.d))) {
+    const twin = txs.find(
+      (o) =>
+        !used.has(o.id) && !moved.has(o.id) && o.a !== t.a && o.amt < 0 && sameOwner(role(t.a), role(o.a)) &&
+        Math.abs(o.amt + t.amt) < 0.005 && Math.abs(daysBetween(o.d, t.d)) <= 4 &&
+        (isBank(o.a) || isBank(t.a)) && o.c1 !== "INCOME" &&
+        [t, o].some((x) => (x.c1 || "").startsWith("TRANSFER") || /transfer|xfer|tfr|overdraft|sweep/i.test(`${x.n} ${x.m || ""}`)),
+    );
+    if (twin) {
+      used.add(twin.id).add(t.id);
+      moved.add(twin.id).add(t.id);
+    }
+  }
+  // Overdraft protection pulled from an account that isn't linked: still a transfer, unless it's the fee.
+  for (const t of txs)
+    if (!moved.has(t.id) && /overdraft\s*(prot|trans|xfer|tfr)/i.test(`${t.n} ${t.m || ""}`) && !/fee|charge/i.test(t.n) && t.c1 !== "BANK_FEES") moved.add(t.id);
   // Joint not linked: your transfers out that match the joint text.
   if (!raw.accounts.some((a) => roleOf(a, cfg) === "joint" && a.type === "depository"))
     for (const t of txs)
