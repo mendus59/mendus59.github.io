@@ -44,3 +44,4 @@ jobs:
           PLAID_ENV: ${{ vars.PLAID_ENV || 'production' }}
           PLAID_REDIRECT_URI: ${{ vars.PLAID_REDIRECT_URI }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          RENTCAST_API_KEY: ${{ secrets.RENTCAST_API_KEY }}

@@ -2,6 +2,7 @@
 // Rules are saved to the owner-only doc private/finance_config; the dashboard recomputes from them at once.
 
 import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES, BALANCE_KINDS } from "./model.js";
+const money0 = (v) => "$" + Math.round(+v || 0).toLocaleString("en-US");
 const money2 = (v) => (v < 0 ? "−$" : "$") + Math.abs(+v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 import { MANUAL_KINDS, isDebtKind } from "./networth.js";
 
@@ -239,7 +240,13 @@ export function renderSettings(root, ctx) {
           <label>Name<input data-f="name" value="${esc(m.name || "")}" required></label>
           <label>Lender or institution<input data-f="institution" value="${esc(m.institution || "")}"></label>
           <label>Kind<select data-f="kind">${Object.entries(MANUAL_KINDS).map(([k, t]) => `<option value="${k}"${k === m.kind ? " selected" : ""}>${t}</option>`).join("")}</select></label>
-          <label>${debt ? "Balance owed" : "Value"} ($)<input data-f="balance" type="number" step="0.01" min="0" value="${esc(m.balance ?? "")}" required></label>
+          ${
+            m.kind === "property"
+              ? `<label>Address<small class="muted">Street, city, state and ZIP. Sent to RentCast to estimate the value.</small><input data-f="address" value="${esc(m.address || "")}" autocomplete="street-address"></label>
+          <label class="check"><input data-f="autoValue" type="checkbox"${m.autoValue !== false ? " checked" : ""}> Estimate the value from the address</label>`
+              : ""
+          }
+          <label>${debt ? "Balance owed" : m.kind === "property" ? "Value, if not estimated" : "Value"} ($)<input data-f="balance" type="number" step="0.01" min="0" value="${esc(m.balance ?? "")}"${m.kind === "property" ? "" : " required"}></label>
           <label>as of<input data-f="asOf" type="date" value="${esc(m.asOf || today)}" required></label>
           ${
             debt
@@ -251,6 +258,18 @@ export function renderSettings(root, ctx) {
               : ""
           }
         </div>${
+          m.kind === "property" && m.address && m.autoValue !== false
+            ? `<p class="muted fin-sub">${
+                e?.valued
+                  ? `Estimated ${money0(e.valued.value)}${e.valued.low && e.valued.high ? ` (likely ${money0(e.valued.low)} to ${money0(e.valued.high)})` : ""} on ${esc(e.valued.at.slice(0, 10))} by RentCast. Updated about once a month.`
+                  : ctx.status?.homeValue === "no key"
+                    ? "Add a free RentCast API key as the RENTCAST_API_KEY repository secret to estimate the value; until then the value above is used."
+                    : ctx.status?.homeValue && ctx.status.homeValue !== "ok"
+                      ? `The last lookup didn't work (${esc(ctx.status.homeValue)}); the value above is used.`
+                      : "Save, then press Sync now above to estimate the value."
+              }</p>`
+            : ""
+        }${
           e && debt
             ? `<p class="muted fin-sub">${e.payments.length} payment${e.payments.length === 1 ? "" : "s"} found since ${esc(e.asOf)}${e.payments.length ? ` (last ${esc(e.payments.at(-1).d)}, ${esc(e.payments.at(-1).text)})` : ""} · estimated balance today $${e.estBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${e.left != null ? ` · ${e.left} payments left` : ""}</p>`
             : ""
@@ -278,9 +297,10 @@ export function renderSettings(root, ctx) {
       fs.querySelectorAll("[data-f]").forEach((el) => {
         const f = el.dataset.f;
         const numeric = ["balance", "apr", "payment", "paymentsLeft", "dueDay"].includes(f);
-        m[f] = numeric ? (el.value === "" ? undefined : +el.value) : el.value.trim() || undefined;
+        m[f] = el.type === "checkbox" ? el.checked : numeric ? (el.value === "" ? undefined : +el.value) : el.value.trim() || undefined;
       });
       if (!isDebtKind(m.kind)) for (const f of LOAN_FIELDS) m[f] = undefined;
+      if (m.kind !== "property") m.address = m.autoValue = undefined;
     });
   };
   drawManual();

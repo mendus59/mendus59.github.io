@@ -382,16 +382,18 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, balances, ...txs] = await Promise.all([
+    const [accounts, debts, balances, property, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
       readJsonDoc("fin_balances"),
+      readJsonDoc("fin_property"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
     state.live = {
       accounts: accounts || [],
       debts: debts || [],
       balances: balances || {},
+      property: property || {},
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
       syncedAt: index.syncedAt,
       status,

@@ -174,6 +174,8 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
    - Secrets: `PLAID_CLIENT_ID`, `PLAID_SECRET`, `FIREBASE_SERVICE_ACCOUNT` (the whole key file's JSON).
    - Variables: `PLAID_ENV` (`production` or `sandbox`; default production), `PLAID_REDIRECT_URI`
      (`https://patmendus.com/admin/finance/link.html`).
+   - Optional secret `RENTCAST_API_KEY` (free plan at [app.rentcast.io](https://app.rentcast.io/app/api)): estimates the value
+     of a manual "House or property" account from its address, at most once a month per home.
 4. Give the admin's GitHub token **Actions: Read and write** too, so the page can start the workflow.
 5. Open `/admin/finance/` → Settings → **Link a bank** for each institution, then set each account's role and save the rules.
 
