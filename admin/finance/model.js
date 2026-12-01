@@ -70,6 +70,7 @@ const matches = (t, list) => {
 export const ROLE_NAMES = { personal: "Personal", joint: "Joint", partner: "Partner's", investment: "Savings & investments", ignore: "Hidden" };
 
 export function accountType(a) {
+  if (a.type === "depository" && a.invValue != null) return "brokerage"; // a cash-management account that holds investments
   if (a.type === "depository") return a.subtype === "savings" || a.subtype === "money market" || a.subtype === "cd" ? "savings" : "checking";
   if (a.type === "credit") return "credit";
   if (a.type === "loan") return "loan";
@@ -79,13 +80,30 @@ export function accountType(a) {
 }
 export const accountLabel = (a, cfg) => cfg.roles[a.id]?.label || `${a.name}${a.mask ? ` ••${a.mask}` : ""}`;
 export const roleOf = (a, cfg) => cfg.roles[a.id]?.role || (a.type === "investment" ? "investment" : "unassigned");
-const bankBalance = (a) => (a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0));
+// Which balance counts for an account. Settings can override it per account (roles[id].bal).
+export const BALANCE_KINDS = { auto: "Automatic", available: "Available", current: "Current", holdings: "Investment value", own: "My own number" };
+export function balanceKind(a, cfg) {
+  const o = cfg?.roles?.[a.id]?.bal;
+  if (o && o !== "auto" && BALANCE_KINDS[o]) return o;
+  if (a.invValue != null) return "holdings";
+  return a.type === "depository" && a.available != null ? "available" : "current";
+}
+export function balanceOf(a, cfg) {
+  const k = balanceKind(a, cfg);
+  if (k === "own") return +cfg.roles[a.id].value || 0;
+  if (k === "holdings") return a.invValue ?? a.current ?? 0;
+  if (k === "available") return a.available ?? a.current ?? 0;
+  return a.current ?? a.available ?? 0;
+}
 
 // raw: { accounts: [...], debts: [...], months: { "YYYY-MM": [tx] }, syncedAt }
 // tx: { id, a (account id), amt (+ out, − in), d (purchase date), n, m, p (pending), c1, c2 }
 export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const cfg = withDefaults(cfgIn);
   const rate = +cfg.rate || 1;
+  const bankBalance = (a) => balanceOf(a, cfg);
+  // A cash-management account counted at its investment value (or your own number) is filed with investments.
+  const typeOf = (a) => (a.type === "depository" && ["holdings", "own"].includes(balanceKind(a, cfg)) ? "brokerage" : accountType(a));
   const owed = +cfg.owed || 0;
   const acct = new Map(raw.accounts.map((a) => [a.id, a]));
   const role = (id) => (acct.has(id) ? roleOf(acct.get(id), cfg) : "unassigned");
@@ -315,11 +333,11 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const bankList = (r) =>
     raw.accounts
       .filter((a) => roleOf(a, cfg) === r && a.type === "depository")
-      .map((a) => ({ name: accountLabel(a, cfg) + (a.available != null ? " (available)" : ""), balance: r2(bankBalance(a)) }));
+      .map((a) => ({ name: accountLabel(a, cfg) + (balanceKind(a, cfg) === "available" ? " (available)" : ""), balance: r2(bankBalance(a)) }));
   const invAccts = raw.accounts.filter((a) => roleOf(a, cfg) === "investment");
   const invGroups = [...new Set(invAccts.map((a) => a.institution))].map((inst) => ({
     name: inst,
-    accounts: invAccts.filter((a) => a.institution === inst).map((a) => ({ name: accountLabel(a, cfg), balance: r2(a.current ?? a.available ?? 0) })),
+    accounts: invAccts.filter((a) => a.institution === inst).map((a) => ({ name: accountLabel(a, cfg), balance: r2(bankBalance(a)) })),
   }));
 
   const alerts = [];
@@ -420,9 +438,9 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     id: a.id,
     name: accountLabel(a, cfg),
     institution: a.institution,
-    type: accountType(a),
-    balance: r2(a.type === "depository" ? bankBalance(a) : (a.current ?? 0)),
-    balanceKind: a.type === "depository" && a.available != null ? "available" : "current",
+    type: typeOf(a),
+    balance: r2(bankBalance(a)),
+    balanceKind: { holdings: "investment value", own: "your number" }[balanceKind(a, cfg)] || balanceKind(a, cfg),
   }));
   const debts = (raw.debts || [])
     .filter((d) => acct.has(d.account) && roleOf(acct.get(d.account), cfg) !== "ignore")
@@ -447,7 +465,9 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     manual: manualAccounts,
     balances: raw.balances || {},
     txs,
-    accountType,
+    accountType: typeOf,
+    bal: bankBalance,
+    overridden: (a) => !!cfg.roles[a.id]?.bal && cfg.roles[a.id].bal !== "auto",
     label: (a) => accountLabel(a, cfg),
     today,
   });

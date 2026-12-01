@@ -245,6 +245,17 @@ async function sync() {
     } catch (e) {
       log(`  debt details: ${e.code}`);
     }
+    // Investment value: what the holdings are worth (cash included), for brokerage and cash-management accounts.
+    try {
+      const inv = await plaid("/investments/holdings/get", { access_token: item.accessToken });
+      const value = new Map();
+      for (const h of inv.holdings || []) value.set(h.account_id, (value.get(h.account_id) || 0) + (h.institution_value || 0));
+      for (const b of inv.accounts || []) if (!value.has(b.account_id) && b.balances?.current != null) value.set(b.account_id, b.balances.current);
+      for (const a of accounts) if (a.itemId === item.itemId && value.has(a.id)) a.invValue = Math.round(value.get(a.id) * 100) / 100;
+      log(`  investments: ${value.size} account${value.size === 1 ? "" : "s"}`);
+    } catch (e) {
+      log(`  investments: ${e.code}`);
+    }
     // Keep the previous transactions for a bank whose transactions failed this time.
     if (st.errors.some((x) => x.startsWith("transactions"))) st.keepOld = true;
   }
@@ -275,7 +286,7 @@ async function sync() {
   const history = (await readJson("private/fin_balances")) || {};
   const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
   history[day] = Object.fromEntries(
-    accounts.filter((a) => !a.stale).map((a) => [a.id, a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0)]),
+    accounts.filter((a) => !a.stale).map((a) => [a.id, a.invValue ?? (a.type === "depository" ? (a.available ?? a.current ?? 0) : (a.current ?? 0))]),
   );
   for (const d of Object.keys(history).sort().slice(0, -1100)) delete history[d];
   await writeJson("private/fin_balances", history);
