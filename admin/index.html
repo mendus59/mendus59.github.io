@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../">
   <title>Admin</title>
@@ -17,9 +17,9 @@
   <header class="site-header admin-header">
     <div class="wrap">
       <h1>Admin</h1>
-      <p class="tagline">Private tools, featured apps and the project list for <a href="./">the public site</a>.</p>
+      <p class="tagline">Dashboard, featured apps and the project list for <a href="./">the public site</a>.</p>
       <nav id="tabs" class="admin-tabs" aria-label="Admin sections" hidden>
-        <a href="admin/#tools" data-view="tools">Private tools</a>
+        <a href="admin/#dashboard" data-view="dashboard">Dashboard</a>
         <a href="admin/#featured" data-view="featured">Featured</a>
         <a href="admin/#projects" data-view="list">All projects</a>
         <a href="admin/apps/">Apps</a>
@@ -84,29 +84,27 @@
       </form>
     </section>
 
-    <!-- Private tools (owner-only Firestore document) -->
-    <section id="tools" hidden>
-      <div class="toolbar">
-        <p id="tools-status" class="muted" role="status"></p>
+    <!-- Dashboard: new-tab page (owner-only Firestore docs private/dashboard and private/tools) -->
+    <section id="dashboard" hidden>
+      <form id="dash-search" class="dash-search" role="search">
+        <input id="dash-q" type="search" name="q" aria-label="Search" autocomplete="off" spellcheck="false" placeholder="Search Google or type an address">
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+      <div class="toolbar dash-toolbar">
+        <p id="dash-status" class="muted" role="status"></p>
         <div class="btn-row">
-          <button id="tool-add" class="btn" type="button">Add tool</button>
+          <button id="dash-customize" class="btn btn-sm" type="button" aria-pressed="false">Customize</button>
         </div>
       </div>
-      <div id="tool-groups"></div>
-      <form id="tool-form" class="panel stack-form" novalidate hidden>
-        <h2 id="tool-form-title">Add tool</h2>
-        <label>Name <input name="name" required placeholder="Contract Income Target"></label>
-        <label>Address <input name="url" type="url" required placeholder="https://…"></label>
-        <label>Group <small class="muted">tools with the same group are listed together</small>
-          <input name="group" list="tool-group-names" placeholder="Personal finance"></label>
-        <datalist id="tool-group-names"></datalist>
-        <label>Note <small class="muted">optional, one line</small><input name="note"></label>
-        <p id="tool-error" class="error" role="alert"></p>
-        <div class="btn-row">
-          <button class="btn btn-primary" type="submit">Save</button>
-          <button id="tool-cancel" class="btn" type="button">Cancel</button>
-        </div>
-      </form>
+      <div id="dash-settings" class="panel dash-settings" hidden>
+        <label>Search with <select id="dash-engine"></select></label>
+        <label id="dash-custom-row" hidden>Custom search address <small class="muted">use %s where the words go</small>
+          <input id="dash-custom" type="url" placeholder="https://example.com/search?q=%s"></label>
+        <label>Add a widget <select id="dash-add"></select></label>
+        <p class="muted note">Drag a widget by its ⠿ handle (or use ← →) to move it.</p>
+        <p id="dash-error" class="error" role="alert"></p>
+      </div>
+      <div id="dash-grid" class="dash-grid"></div>
     </section>
 
     <!-- Featured picker -->

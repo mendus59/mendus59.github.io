@@ -6,6 +6,7 @@
 
 import { projectCard, escape, safeUrl } from "../assets/card.js";
 import * as owner from "./owner.js";
+import { wireSearch, loadDashboard, resetDashboard } from "./dashboard.js";
 
 const OWNER = "mendus59";
 const REPO = "mendus59.github.io";
@@ -24,11 +25,10 @@ const state = {
   icons: new Map(), // repo path -> { base64, objectUrl } for uploads not yet published
   editing: null, // index being edited, or -1 for a new project
   draftLinks: [],
-  view: "tools",
+  view: "dashboard",
   user: null, // Firebase user
   owner: false, // true once Firestore let this account read its private data
   loaded: false, // projects loaded from GitHub with the token
-  tools: null, // { list } from private/tools
   feat: null, // { projects: visible public projects, saved: [slugs], picks: [slugs] }
   toolEditing: null, // index, or -1 for a new tool
 };
@@ -156,12 +156,13 @@ function clearIcons() {
 
 // ---------- views ----------
 
-const VIEWS = ["gate", "signin", "tools", "featured", "list", "editor"];
-const HASH_VIEW = { "#tools": "tools", "#featured": "featured", "#projects": "list" };
+const VIEWS = ["gate", "signin", "dashboard", "featured", "list", "editor"];
+const HASH_VIEW = { "#dashboard": "dashboard", "#tools": "dashboard", "#featured": "featured", "#projects": "list" };
 
 function show(view) {
   for (const id of VIEWS) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
+  document.body.classList.toggle("on-dashboard", view === "dashboard");
   const tab = view === "editor" || view === "signin" ? "list" : view;
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === tab) a.setAttribute("aria-current", "page");
@@ -174,7 +175,7 @@ function show(view) {
 
 function route() {
   if (!state.owner) return show("gate");
-  const view = HASH_VIEW[location.hash] ?? "tools";
+  const view = HASH_VIEW[location.hash] ?? "dashboard";
   if (view === "list") {
     if (!state.token) return show("signin");
     if (!state.loaded) {
@@ -184,8 +185,11 @@ function route() {
     renderList();
   }
   if (view === "featured") loadFeatured();
-  if (view === "tools" && !state.tools) loadTools();
   show(view);
+  if (view === "dashboard") {
+    loadDashboard();
+    $("dash-q").focus();
+  }
 }
 
 async function openProjects() {
@@ -558,145 +562,6 @@ async function onIconFile() {
   renderPreview();
 }
 
-// ---------- private tools (Firestore private/tools: { list: [{ name, url, group?, note? }] }) ----------
-
-async function loadTools() {
-  $("tools-status").textContent = "Loading your tools…";
-  $("tool-form").hidden = true;
-  try {
-    const doc = await owner.readDoc("private", "tools");
-    state.tools = { list: Array.isArray(doc?.list) ? doc.list : [] };
-    renderTools();
-  } catch (err) {
-    $("tools-status").textContent = describeError(err);
-  }
-}
-
-const saveTools = () => owner.writeDoc("private", "tools", { list: state.tools.list });
-
-function renderTools() {
-  const list = state.tools.list;
-  $("tool-add").hidden = false;
-  $("tools-status").textContent = list.length
-    ? `${list.length} private tool${list.length === 1 ? "" : "s"}. Only your Google account can read this list.`
-    : "No private tools yet. Add one to get started.";
-  const groups = new Map();
-  list.forEach((t, i) => {
-    const g = (t.group ?? "").trim() || "Other";
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push([t, i]);
-  });
-  $("tool-group-names").replaceChildren(...[...groups.keys()].map((g) => new Option(g)));
-  $("tool-groups").replaceChildren(
-    ...[...groups].map(([name, items]) => {
-      const sec = document.createElement("section");
-      sec.className = "tool-group";
-      const h = document.createElement("h2");
-      h.textContent = name;
-      const ul = document.createElement("ul");
-      ul.className = "tool-list";
-      for (const [t, i] of items) {
-        const li = document.createElement("li");
-        li.className = "tool-card";
-        li.innerHTML = `
-          <a class="tool-link" href="${escape(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">
-            <strong>${escape(t.name)}</strong>
-            <span class="muted tool-host">${escape(hostOf(t.url))}</span>
-          </a>
-          ${t.note ? `<p class="muted">${escape(t.note)}</p>` : ""}
-          <div class="btn-row">
-            <button class="btn btn-sm" type="button" data-act="edit">Edit</button>
-            <button class="btn btn-sm" type="button" data-act="up" aria-label="Move ${escape(t.name)} up" ${i === 0 ? "disabled" : ""}>↑</button>
-            <button class="btn btn-sm btn-danger" type="button" data-act="remove">Remove</button>
-          </div>`;
-        li.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => toolAction(b.dataset.act, i)));
-        ul.append(li);
-      }
-      sec.append(h, ul);
-      return sec;
-    }),
-  );
-}
-
-const hostOf = (u) => {
-  try {
-    return new URL(u).host;
-  } catch {
-    return "";
-  }
-};
-
-async function commitTools(message, revert) {
-  $("tools-status").textContent = "Saving…";
-  try {
-    await saveTools();
-    renderTools();
-    $("tools-status").textContent = "Saved.";
-    return true;
-  } catch (err) {
-    revert();
-    renderTools();
-    $("tools-status").textContent = describeError(err);
-    return false;
-  }
-}
-
-function toolAction(act, i) {
-  const list = state.tools.list;
-  const before = structuredClone(list);
-  const revert = () => (state.tools.list = before);
-  if (act === "edit") return openToolForm(i);
-  if (act === "remove") {
-    if (!confirm(`Remove "${list[i].name}" from your private tools?`)) return;
-    const [t] = list.splice(i, 1);
-    commitTools(`Remove ${t.name}`, revert);
-  }
-  if (act === "up" && i > 0) {
-    [list[i - 1], list[i]] = [list[i], list[i - 1]];
-    commitTools("Reorder tools", revert);
-  }
-}
-
-function openToolForm(i) {
-  state.toolEditing = i;
-  const t = i === -1 ? {} : state.tools.list[i];
-  const f = $("tool-form");
-  $("tool-form-title").textContent = i === -1 ? "Add tool" : `Edit ${t.name}`;
-  f.name.value = t.name ?? "";
-  f.url.value = t.url ?? "";
-  f.group.value = t.group ?? (i === -1 ? "Personal finance" : "");
-  f.note.value = t.note ?? "";
-  $("tool-error").textContent = "";
-  f.hidden = false;
-  f.scrollIntoView({ block: "nearest" });
-  f.name.focus();
-}
-
-function wireTools() {
-  const f = $("tool-form");
-  $("tool-add").addEventListener("click", () => openToolForm(-1));
-  $("tool-cancel").addEventListener("click", () => (f.hidden = true));
-  f.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const t = { name: f.name.value.trim(), url: f.url.value.trim() };
-    const group = f.group.value.trim();
-    const note = f.note.value.trim();
-    if (group) t.group = group;
-    if (note) t.note = note;
-    if (!t.name) return ($("tool-error").textContent = "Give the tool a name.");
-    if (!/^https:\/\/[^\s/]+/i.test(t.url)) return ($("tool-error").textContent = "Use a full https:// address.");
-    const list = state.tools.list;
-    const before = structuredClone(list);
-    const editing = state.toolEditing;
-    if (editing === -1) list.push(t);
-    else list[editing] = { ...list[editing], ...t, ...(group ? {} : { group: undefined }), ...(note ? {} : { note: undefined }) };
-    if (editing !== -1) for (const k of ["group", "note"]) if (list[editing][k] === undefined) delete list[editing][k];
-    f.hidden = true;
-    const ok = await commitTools(editing === -1 ? `Add ${t.name}` : `Update ${t.name}`, () => (state.tools.list = before));
-    if (!ok) f.hidden = false;
-  });
-}
-
 // ---------- wiring ----------
 
 function describeError(err) {
@@ -752,10 +617,9 @@ function resetSession() {
   state.token = null;
   state.owner = false;
   state.loaded = false;
-  state.tools = null;
+  resetDashboard();
   state.feat = null;
   state.saved = state.projects = [];
-  $("tool-groups").replaceChildren();
   clearIcons();
 }
 
@@ -817,7 +681,7 @@ async function boot() {
     if (!$("editor").hidden) state.editing = null;
     route();
   });
-  wireTools();
+  wireSearch();
   $("featured-save").addEventListener("click", saveFeatured);
   $("featured-reset").addEventListener("click", () => {
     state.feat.picks = [...state.feat.saved];

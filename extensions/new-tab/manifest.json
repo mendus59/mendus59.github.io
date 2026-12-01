@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "patmendus.com new tab",
+  "version": "1.0",
+  "description": "Opens the patmendus.com admin dashboard in every new tab.",
+  "chrome_url_overrides": { "newtab": "newtab.html" }
+}
