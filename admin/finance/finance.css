@@ -141,3 +141,16 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .odd-pill { background: color-mix(in srgb, var(--fin-amb) 22%, transparent); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 @media (max-width: 560px) { .odd-row { flex-direction: column; gap: 8px; } }
+
+/* Plan, Taxes, Week */
+.fin-gap { margin-top: 12px; }
+.fc-low { stroke: var(--fin-amb); stroke-width: 1; stroke-dasharray: 4 3; }
+.viz-dot.fc-bad { fill: var(--fin-neg); }
+.goal-list { display: grid; gap: 14px; }
+.goal-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.goal-accts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 12px; }
+.goal-form { margin-top: 8px; }
+.debt-tbl input, .tax-pct { width: 90px !important; padding: 4px 8px !important; text-align: right; }
+.fin details summary { cursor: pointer; margin-top: 10px; font-size: 0.9rem; }
+.viz-hbar .s2 { fill: var(--viz-s2); }
+.viz-hbar .s3 { fill: var(--viz-s3); }
