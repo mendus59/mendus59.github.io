@@ -58,26 +58,69 @@ function amazonGroups(orders) {
   return groups;
 }
 
+// Pairs Amazon charges with orders: first one charge per shipment or order (-3 to +14 days), then an order paid in
+// two to four charges that add up to its total (up to 30 days), then a late single charge (up to 60 days, e.g. preorders).
+function matchAmazon(charges, groups) {
+  const near = (g, t, lo, hi) => {
+    const n = days(g.d.slice(0, 10), t.d);
+    return n >= lo && n <= hi;
+  };
+  const same = (a, b) => Math.abs(a - b) < 0.015;
+  const usedG = new Set(),
+    usedOrder = new Set(),
+    match = new Map(); // tx id -> group
+  const take = (t, g) => {
+    match.set(t.id, g);
+    usedG.add(g);
+    usedOrder.add(g.order);
+  };
+  const free = () => charges.filter((t) => !match.has(t.id));
+  for (const t of charges) {
+    const g = groups
+      .filter((x) => !usedG.has(x) && same(x.total, t.amt) && near(x, t, -3, 14))
+      .sort((a, b) => Math.abs(days(a.d.slice(0, 10), t.d)) - Math.abs(days(b.d.slice(0, 10), t.d)))[0];
+    if (g) take(t, g);
+  }
+  // Split payments: the order's whole-order group, if none of its shipments matched already.
+  const whole = new Map();
+  for (const g of groups) if (!whole.has(g.order) || g.items.length > whole.get(g.order).items.length) whole.set(g.order, g);
+  for (const g of [...whole.values()].sort((a, b) => a.d.localeCompare(b.d))) {
+    if (usedOrder.has(g.order)) continue;
+    const pool = free().filter((t) => near(g, t, -3, 30) && t.amt < g.total).slice(0, 14);
+    let best = null;
+    const walk = (i, picked, sum) => {
+      if (best) return;
+      if (picked.length >= 2 && same(sum, g.total)) return void (best = [...picked]);
+      if (picked.length === 4 || sum > g.total + 0.015) return;
+      for (let j = i; j < pool.length; j++) walk(j + 1, [...picked, pool[j]], sum + pool[j].amt);
+    };
+    walk(0, [], 0);
+    if (best) for (const t of best) take(t, g);
+  }
+  for (const t of free()) {
+    const g = groups.filter((x) => !usedOrder.has(x.order) && same(x.total, t.amt) && near(x, t, -3, 60)).sort((a, b) => a.d.localeCompare(b.d))[0];
+    if (g) take(t, g);
+  }
+  return match;
+}
+
 export function categorize(list, cfg, amazon, overrides) {
   const fixes = overrides?.tx || {};
   const groups = amazonGroups(amazon?.orders);
-  const usedOrders = new Set();
   const stats = { amazonCharges: 0, matched: 0, unmatched: [] };
   const out = [];
   const sorted = [...list].sort((a, b) => a.d.localeCompare(b.d));
+  const charges = groups.length ? sorted.filter((t) => !fixes[t.id] && isAmazon(t) && t.amt > 0) : [];
+  const match = matchAmazon(charges, groups);
   for (const t0 of sorted) {
-    let t = { ...t0 };
+    const t = { ...t0 };
     if (fixes[t.id]) {
       out.push({ ...t, c1: fixes[t.id], c2: undefined, via: "you" });
       continue;
     }
     // An Amazon charge matched to its order is categorized by its items; anything else by your text rules.
     const amz = isAmazon(t) && t.amt > 0 && groups.length;
-    const g = amz
-      ? groups
-          .filter((x) => !usedOrders.has(`${x.order}|${x.d}`) && Math.abs(x.total - t.amt) < 0.015 && days(x.d.slice(0, 10), t.d) >= -3 && days(x.d.slice(0, 10), t.d) <= 14)
-          .sort((a, b) => Math.abs(days(a.d.slice(0, 10), t.d)) - Math.abs(days(b.d.slice(0, 10), t.d)))[0]
-      : null;
+    const g = match.get(t.id);
     if (amz) stats.amazonCharges++;
     if (!g) {
       const rule = ruleFor(cfg.catRules, textOf(t));
@@ -85,9 +128,9 @@ export function categorize(list, cfg, amazon, overrides) {
       out.push(rule ? { ...t, c1: catCode(rule.cat), c2: undefined, via: "rule" } : t);
       continue;
     }
-    usedOrders.add(`${g.order}|${g.d}`);
     stats.matched++;
-    // Group the items by category, then split the charge in proportion to each group's share.
+    // Group the items by category, then split the charge in proportion to each group's share of the order
+    // (for an order paid in several charges, each charge is split the same way).
     const parts = new Map();
     for (const it of g.items) {
       const r = it.c ? { cat: it.c } : ruleFor(cfg.amazonRules, it.t.toLowerCase());
