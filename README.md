@@ -123,12 +123,12 @@ sets them up the first time.
   `private/tools` as `{ list: [{ name, url, group?, note? }] }`, never in this repo. A tool link only hides where a
   tool is; the tool still needs its own sign-in. [`extensions/new-tab/`](extensions/new-tab/) is a no-permission
   Chrome/Edge extension that opens the dashboard in every new tab.
-- **Featured**: pick and order exactly three visible projects. Saving writes `public/featured` (`{ slugs: [3] }`,
+- **Projects**, top: **Featured**. Pick and order exactly three visible projects. Saving writes `public/featured` (`{ slugs: [3] }`,
   readable by anyone, writable only by the owner, and the rules reject anything but three). The projects page reads
   it over Firestore's REST API on load, so the change is live at once; if Firebase can't be reached it falls back to
   the `featured` flags in `data/projects.json`, which [`sync-featured.mjs`](scripts/sync-featured.mjs) copies from
   Firestore on every card sync.
-- **All projects**: show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
+- **Projects**, below: **All projects**. Show or hide, add, edit, reorder and remove projects, upload icons, and preview each card.
   A card whose summary syncs from a README shows its summary and description read-only; untick
   "Keep the summary in sync with the project's README" to write them by hand instead. Publishing makes one commit to
   `main` through the GitHub API, which redeploys the site.
@@ -136,7 +136,7 @@ sets them up the first time.
 - **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): contract income target, spending, accounts
   and settings. See [Finance dashboard](#finance-dashboard).
 
-All projects needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
+Editing the project list needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
 this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
 `private/github` (so any device picks it up after Google sign-in), kept in memory while the page is open, and only
 sent to `api.github.com` (the admin page's Content-Security-Policy allows nothing else). "Disconnect GitHub" deletes

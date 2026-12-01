@@ -179,3 +179,10 @@ input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
 .tools-list a strong { color: var(--accent); }
 .tools-list a .muted { font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-form { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* Link back to the public site, top of every admin page */
+.admin-home { display: inline-block; margin-bottom: 6px; font-size: 0.9rem; font-weight: 600; text-decoration: none; }
+.admin-home:hover { text-decoration: underline; }
+.section-title { font-size: 1.25rem; margin: 8px 0 12px; }
+#featured { margin-bottom: 32px; }
+.featured-more summary { cursor: pointer; font-weight: 600; color: var(--accent); margin: 4px 0 12px; width: max-content; }

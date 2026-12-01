@@ -157,10 +157,12 @@ function clearIcons() {
 // ---------- views ----------
 
 const VIEWS = ["gate", "signin", "dashboard", "featured", "list", "editor"];
-const HASH_VIEW = { "#dashboard": "dashboard", "#tools": "dashboard", "#featured": "featured", "#projects": "list" };
+const HASH_VIEW = { "#dashboard": "dashboard", "#tools": "dashboard", "#featured": "list", "#projects": "list" };
 
 function show(view) {
   for (const id of VIEWS) $(id).hidden = id !== view;
+  // The Projects tab shows the featured picker above the project list (or the GitHub connect panel).
+  if (view === "list" || view === "signin") $("featured").hidden = false;
   $("tabs").hidden = view === "gate";
   document.body.classList.toggle("on-dashboard", view === "dashboard");
   const tab = view === "editor" || view === "signin" ? "list" : view;
@@ -177,6 +179,7 @@ function route() {
   if (!state.owner) return show("gate");
   const view = HASH_VIEW[location.hash] ?? "dashboard";
   if (view === "list") {
+    loadFeatured();
     if (!state.token) return show("signin");
     if (!state.loaded) {
       show("list");
@@ -184,7 +187,6 @@ function route() {
     }
     renderList();
   }
-  if (view === "featured") loadFeatured();
   show(view);
   if (view === "dashboard") {
     loadDashboard();
@@ -333,6 +335,7 @@ function renderFeatured() {
   const changed = picks.join() !== F.saved.join();
   const missing = picks.filter((s) => !bySlug.has(s)).length;
   const left = FEATURED_COUNT - picks.length;
+  if (left > 0) $("featured-more").open = true; // a slot is free: show the apps to fill it
   $("featured-status").textContent =
     left > 0
       ? `${picks.length} of ${FEATURED_COUNT} picked. Pick ${left} more.`

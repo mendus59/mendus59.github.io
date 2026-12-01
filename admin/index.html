@@ -16,13 +16,13 @@
 <body>
   <header class="site-header admin-header">
     <div class="wrap">
+      <a class="admin-home" href="./">← patmendus.com</a>
       <h1>Admin</h1>
       <p class="tagline">Dashboard, featured apps and the project list for <a href="./">the public site</a>.</p>
       <nav id="tabs" class="admin-tabs" aria-label="Admin sections" hidden>
         <a href="admin/#dashboard" data-view="dashboard">Dashboard</a>
-        <a href="admin/#featured" data-view="featured">Featured</a>
-        <a href="admin/#projects" data-view="list">All projects</a>
-        <a href="admin/apps/">Apps</a>
+        <a href="admin/#projects" data-view="list">Projects</a>
+        <a href="admin/apps/">Application Metrics</a>
         <a href="admin/finance/">Finance</a>
         <button id="signout" class="btn btn-sm" type="button">Sign out</button>
       </nav>
@@ -66,6 +66,25 @@
       <p id="gate-error" class="error" role="alert"></p>
     </section>
 
+    <!-- Featured picker -->
+    <section id="featured" hidden>
+      <h2 class="section-title">Featured</h2>
+      <div class="toolbar">
+        <p id="featured-status" class="muted" role="status"></p>
+      </div>
+      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="./">the projects page</a>, in the order listed here, and stay in their category below too. Saving updates the live page right away.</p>
+      <ol id="featured-picks" class="rows"></ol>
+      <details id="featured-more" class="featured-more">
+        <summary>Pick a different app</summary>
+        <ol id="featured-rows" class="rows"></ol>
+      </details>
+      <div id="featured-bar" class="publish-bar" hidden>
+        <p id="featured-error" class="error" role="alert"></p>
+        <button id="featured-reset" class="btn" type="button">Undo changes</button>
+        <button id="featured-save" class="btn btn-primary" type="button">Save featured</button>
+      </div>
+    </section>
+
     <!-- GitHub token, needed only to publish project edits -->
     <section id="signin" class="panel" hidden>
       <h2>Connect GitHub to edit projects</h2>
@@ -107,24 +126,9 @@
       <div id="dash-grid" class="dash-grid"></div>
     </section>
 
-    <!-- Featured picker -->
-    <section id="featured" hidden>
-      <div class="toolbar">
-        <p id="featured-status" class="muted" role="status"></p>
-      </div>
-      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="./">the projects page</a>, in the order listed here, and stay in their category below too. Saving updates the live page right away.</p>
-      <ol id="featured-picks" class="rows"></ol>
-      <h2 class="preview-label muted">Everything else that's visible</h2>
-      <ol id="featured-rows" class="rows"></ol>
-      <div id="featured-bar" class="publish-bar" hidden>
-        <p id="featured-error" class="error" role="alert"></p>
-        <button id="featured-reset" class="btn" type="button">Undo changes</button>
-        <button id="featured-save" class="btn btn-primary" type="button">Save featured</button>
-      </div>
-    </section>
-
     <!-- Project list -->
     <section id="list" hidden>
+      <h2 class="section-title">All projects</h2>
       <div class="toolbar">
         <p id="status" class="muted" role="status"></p>
         <div class="btn-row">
@@ -178,7 +182,7 @@
               downloads whose file has moved. It never removes a link.</p>
           </fieldset>
           <label class="check"><input name="hidden" type="checkbox"> Hidden from the public page</label>
-          <p class="muted note">Pick the three featured apps on the <a href="admin/#featured">Featured</a> tab.</p>
+          <p class="muted note">Pick the three featured apps at the top of the <a href="admin/#projects">Projects</a> tab.</p>
           <label class="check"><input name="private" type="checkbox"> Show a "Private" badge (don't add a source link)</label>
           <p id="edit-error" class="error" role="alert"></p>
           <div class="btn-row">
