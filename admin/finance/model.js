@@ -113,6 +113,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const partnerIn = []; // { amt, d } partner -> joint
   const partnerOut = []; // joint -> partner
   const moved = new Set(); // ids that are transfers, never spending or income
+  const fromPartner = new Set(); // joint ids that are the partner's money moving in or out
   const how = new Map(); // joint transaction id -> how it was counted (for the Settings check)
   for (const t of txs.filter((t) => role(t.a) === "joint" && isBank(t.a)).sort((a, b) => a.d.localeCompare(b.d))) {
     if (used.has(t.id)) continue;
@@ -138,6 +139,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       if (hers || (t.c1 !== "INCOME" && matches(t, cfg.partnerMatch))) {
         if (hers) used.add(hers.id);
         moved.add(t.id);
+        fromPartner.add(t.id);
         partnerIn.push({ amt: -t.amt, d: t.d });
         how.set(t.id, hers ? `From ${cfg.names.partner} (matched ${accountLabel(acct.get(hers.a), cfg)})` : `From ${cfg.names.partner} (text match)`);
       }
@@ -337,12 +339,15 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const scoped = txs.filter((t) => scopeRoles.includes(role(t.a)));
   const sSpend = scoped.filter((t) => !notSpending.has(t.c1) && !notSpending.has(t.c2) && !(moved.has(t.id) && role(t.a) !== "personal"));
   const sSpendClean = sSpend.filter((t) => !moved.has(t.id));
-  const sIncome = scoped.filter((t) => t.amt < 0 && t.c1 === "INCOME");
+  const sIncome = scoped.filter((t) => t.amt < 0 && t.c1 === "INCOME" && !fromPartner.has(t.id));
+  // The partner's money into the joint accounts, net of transfers back: not income, but it pays for joint spending.
+  const withPartner = scopeRoles.includes("joint");
+  const partnerNet = (k) => (withPartner ? sum(partnerIn.filter((x) => x.d.slice(0, 7) === k).map((x) => x.amt)) - sum(partnerOut.filter((x) => x.d.slice(0, 7) === k).map((x) => x.amt)) : 0);
   const spKeys = monthRange(addMonths(curKey, -12), curKey).filter((k) => k >= (dataMonths[0] || curKey));
   const spending = {
     months: spKeys.map((k) => {
       const l = sSpendClean.filter((t) => t.d.slice(0, 7) === k);
-      return { key: k, spend: r2(sum(l.map((t) => t.amt))), count: l.filter((t) => t.amt > 0).length, income: r2(-sum(sIncome.filter((t) => t.d.slice(0, 7) === k).map((t) => t.amt))) };
+      return { key: k, spend: r2(sum(l.map((t) => t.amt))), count: l.filter((t) => t.amt > 0).length, income: r2(-sum(sIncome.filter((t) => t.d.slice(0, 7) === k).map((t) => t.amt))), partner: r2(partnerNet(k)) };
     }),
     categories: {},
     merchants: {},

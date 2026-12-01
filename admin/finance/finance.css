@@ -50,13 +50,13 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 
 /* ---------- Spending & Accounts widgets ---------- */
 :root {
-  --viz-s1: #257de0; --viz-s2: #f47230; --viz-grid: #e7e7e7; --viz-base: #c2c2c2; --viz-track: #ece8de;
+  --viz-s1: #257de0; --viz-s2: #f47230; --viz-s3: #1f9e89; --viz-grid: #e7e7e7; --viz-base: #c2c2c2; --viz-track: #ece8de;
   --viz-over: #dc3c3d; --viz-near: #c98a00;
   --cal-0: #f1efe9; --cal-1: #cce3fd; --cal-2: #9dc8f7; --cal-3: #6aabf1; --cal-4: #2370cd; --cal-5: #0f4a96;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --viz-s1: #338ced; --viz-s2: #e76624; --viz-grid: #303030; --viz-base: #474747; --viz-track: #262b29;
+    --viz-s1: #338ced; --viz-s2: #e76624; --viz-s3: #3cbfa6; --viz-grid: #303030; --viz-base: #474747; --viz-track: #262b29;
     --viz-over: #eb6263; --viz-near: #e0a84f;
     --cal-0: #232826; --cal-1: #0e3d7e; --cal-2: #1757ac; --cal-3: #2370cd; --cal-4: #519ced; --cal-5: #9dc8f7;
   }
@@ -78,6 +78,7 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .viz-tick { fill: var(--muted); font-variant-numeric: tabular-nums; }
 .viz .s1, .viz-hbar .s1, .key.s1 { fill: var(--viz-s1); background: var(--viz-s1); }
 .viz .s2, .key.s2 { fill: var(--viz-s2); background: var(--viz-s2); }
+.viz .s3, .key.s3 { fill: var(--viz-s3); background: var(--viz-s3); }
 .viz-hit { cursor: default; outline: none; }
 .viz-hit:hover path, .viz-hit:focus path { opacity: 0.8; }
 .viz-hit:focus rect { stroke: var(--text); stroke-width: 1; }

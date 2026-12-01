@@ -334,27 +334,34 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   // Cash flow
   const fk = months.slice(-+P.flowSpan);
   const inc = sum(fk.map((m) => m.income || 0)),
+    pin = sum(fk.map((m) => m.partner || 0)),
     out = sum(fk.map((m) => m.spend || 0));
-  const rate = inc ? (inc - out) / inc : null;
+  const hasP = fk.some((m) => m.partner);
+  const PN = snap.names?.partner || "Partner";
+  // Savings rate on your own income: your share of spending is what the partner's contributions didn't cover.
+  const rate = inc ? (inc + pin - out) / inc : null;
   $("#flow").innerHTML = `<div class="fin-tiles">
       <div class="fin-tile"><b>${money(inc)}</b><span>Income, ${fk.length} months</span></div>
+      ${hasP ? `<div class="fin-tile"><b>${money(pin)}</b><span>From ${esc(PN)}, ${fk.length} months</span></div>` : ""}
       <div class="fin-tile"><b>${money(out)}</b><span>Spending, ${fk.length} months</span></div>
+      <div class="fin-tile"><b>${(inc + pin - out > 0 ? "+" : "") + money(inc + pin - out)}</b><span>Net, ${fk.length} months</span></div>
       <div class="fin-tile"><b>${rate === null ? "—" : `${(rate * 100).toFixed(1)}%`}</b><span>Savings rate</span></div>
     </div>
-    <div class="viz-legend"><span><i class="key s1"></i>Income</span><span><i class="key s2"></i>Spending</span></div>
+    <div class="viz-legend"><span><i class="key s1"></i>Income</span>${hasP ? `<span><i class="key s3"></i>From ${esc(PN)}</span>` : ""}<span><i class="key s2"></i>Spending</span></div>
     <div class="viz-box" id="vFlow"></div>
-    <div class="fin-scroll"><table class="viz-tbl"><tr><th>Month</th><th>Income</th><th>Spending</th><th>Net</th><th>Savings rate</th></tr>${fk
+    <div class="fin-scroll"><table class="viz-tbl"><tr><th>Month</th><th>Income</th>${hasP ? `<th>From ${esc(PN)}</th>` : ""}<th>Spending</th><th>Net</th><th>Savings rate</th></tr>${fk
       .map((m) => {
-        const n = (m.income || 0) - (m.spend || 0);
-        return `<tr><td>${esc(monthName(m.key, true))}</td>${cell(money(m.income || 0))}${cell(money(m.spend || 0))}${cell((n > 0 ? "+" : "") + money(n), n < 0 ? "neg" : "pos")}${cell(m.income ? `${((n / m.income) * 100).toFixed(1)}%` : "—")}</tr>`;
+        const n = (m.income || 0) + (m.partner || 0) - (m.spend || 0);
+        return `<tr><td>${esc(monthName(m.key, true))}</td>${cell(money(m.income || 0))}${hasP ? cell(money(m.partner || 0)) : ""}${cell(money(m.spend || 0))}${cell((n > 0 ? "+" : "") + money(n), n < 0 ? "neg" : "pos")}${cell(m.income ? `${((n / m.income) * 100).toFixed(1)}%` : "—")}</tr>`;
       })
       .join("")}</table></div>
-    <p class="fin-note">Income is only what Plaid tags as income, such as payroll; refunds and transfers in don't count. Pay that lands at a bank that doesn't send transactions isn't included.</p>`;
+    <p class="fin-note">Income is only what Plaid tags as income, such as payroll; refunds and transfers in don't count. Pay that lands at a bank that doesn't send transactions isn't included.${hasP ? ` ${esc(PN)}'s transfers into the joint accounts (less any sent back) are shown on their own, not as income, and count toward net because they pay for joint spending. The savings rate is net over your income.` : ""}</p>`;
   bars(
     $("#vFlow"),
     fk.map((m) => MON[+m.key.slice(5) - 1]),
     [
       { name: "Income", cls: "s1", values: fk.map((m) => m.income || 0) },
+      ...(hasP ? [{ name: `From ${PN}`, cls: "s3", values: fk.map((m) => m.partner || 0) }] : []),
       { name: "Spending", cls: "s2", values: fk.map((m) => m.spend || 0) },
     ],
     { axis: short, value: money },
