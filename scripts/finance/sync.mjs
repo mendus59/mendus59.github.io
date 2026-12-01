@@ -115,9 +115,13 @@ const saveStatus = () => writeJson("private/fin_status", status);
 
 async function link() {
   // mode "investments": brokerages and crypto exchanges (e.g. Coinbase) that offer holdings but no bank transactions.
-  const { mode } = await readFields("private/plaid_link");
-  const body =
-    mode === "investments"
+  // mode "update": the bank asks you to sign in again; Plaid's update mode reuses the item and its access token.
+  const { mode, itemId } = await readFields("private/plaid_link");
+  const item = mode === "update" ? ((await readJson("secret/plaid")) || { items: [] }).items.find((i) => i.itemId === itemId) : null;
+  if (mode === "update" && !item) throw new Error("That bank isn't linked anymore; link it again instead.");
+  const body = item
+    ? { client_name: "Pat's dashboard", user: { client_user_id: "owner" }, access_token: item.accessToken, country_codes: ["US"], language: "en" }
+    : mode === "investments"
       ? { client_name: "Pat's dashboard", user: { client_user_id: "owner" }, products: ["investments"], country_codes: ["US"], language: "en" }
       : {
           client_name: "Pat's dashboard",
@@ -130,7 +134,7 @@ async function link() {
         };
   if (env.PLAID_REDIRECT_URI) body.redirect_uri = env.PLAID_REDIRECT_URI;
   const { link_token, expiration } = await plaid("/link/token/create", body);
-  await writeFields("private/plaid_link", { linkToken: link_token, expiration, state: "ready" });
+  await writeFields("private/plaid_link", { linkToken: link_token, expiration, state: "ready", ...(item ? { mode: "update" } : {}) });
   log("Link token ready.");
 }
 

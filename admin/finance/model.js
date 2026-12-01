@@ -379,7 +379,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   if (unassigned.length)
     alerts.push({ level: "warn", title: `${unassigned.length} account${unassigned.length > 1 ? "s" : ""} not assigned yet.`, text: "Pick personal, joint, partner's or savings for each in Settings so the ledgers count them." });
   const stale = (raw.status?.items || []).filter((i) => !i.ok);
-  if (stale.length) alerts.push({ level: "warn", title: "Some banks didn't sync:", text: stale.map((i) => `${i.institution} (${i.errors.join(", ")})`).join("; ") + ". Their last data is shown." });
+  if (stale.length) alerts.push({ level: "warn", title: "Some banks didn't sync:", text: stale.map((i) => `${i.institution} (${i.errors.join(", ")})`).join("; ") + ". Their last data is shown. Use Reconnect in Settings to sign in again." });
 
   // ---- Spending tab ----
   const scopeRoles = { household: ["personal", "joint"], personal: ["personal"], joint: ["joint"], all: ["personal", "joint", "partner", "investment", "unassigned"] }[cfg.spendingScope] || ["personal", "joint"];

@@ -34,7 +34,12 @@ export function renderSettings(root, ctx) {
     ${
       st?.items?.length
         ? `<ul class="fin-banks">${st.items
-            .map((i) => `<li><b>${esc(i.institution)}</b> <span class="${i.ok ? "pos" : "neg"}">${i.ok ? "✓ synced" : `✕ ${esc(i.errors?.join(", "))}`}</span></li>`)
+            .map(
+              (i) =>
+                `<li><b>${esc(i.institution)}</b> <span class="${i.ok ? "pos" : "neg"}">${i.ok ? "✓ synced" : `✕ ${esc(i.errors?.join(", "))}`}</span>${
+                  !i.ok && i.itemId && i.itemId !== "coinbase" ? ` <a class="btn btn-sm" href="admin/finance/link.html?mode=update&amp;item=${encodeURIComponent(i.itemId)}">Reconnect</a>` : ""
+                }</li>`,
+            )
             .join("")}</ul>`
         : ""
     }
