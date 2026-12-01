@@ -41,6 +41,7 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .fin td.l { text-align: left; white-space: normal; font-size: 0.82rem; color: var(--muted); min-width: 180px; }
 .fin tr.tot td { font-weight: 700; border-bottom: none; }
 .fin tr.sec td { text-align: left; color: var(--muted); font-size: 0.75rem; padding-top: 12px; }
+.fin tr.sec td:last-child:not(:first-child) { text-align: right; }
 .fin-pane > table td:first-child, .panel > table td:first-child { white-space: normal; }
 
 .neg { color: var(--fin-neg); }

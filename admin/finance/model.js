@@ -449,7 +449,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     else next = new Date(new Date(`${last.d}T12:00:00`).getTime() + step * 864e5).toISOString().slice(0, 10);
     if (daysBetween(next, today) > 45) continue; // stopped
     const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(last.c1) || /INSURANCE/.test(last.c2 || "");
-    recurring.push({ name: last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1) });
+    recurring.push({ name: last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal" });
   }
 
   // ---- Accounts tab ----

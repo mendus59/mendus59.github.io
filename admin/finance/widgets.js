@@ -391,8 +391,18 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   $("#bills").innerHTML = !rec
     ? noData("recurring charges")
     : bills.length
-      ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Due</th><th>Amount</th></tr>${bills
-          .map((r) => `<tr><td>${esc(r.name)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`)
+      ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Due</th><th>Amount</th></tr>${[
+          ["personal", "Personal"],
+          ["joint", "Joint"],
+        ]
+          .map(([w, title]) => {
+            // Paid from a joint account: joint. Anything else (personal or a card you hold): personal.
+            const list = bills.filter((r) => (r.whose === "joint" ? "joint" : "personal") === w);
+            return list.length
+              ? `<tr class="sec"><td colspan="2">${title}</td>${cell(money(sum(list.map((b) => b.amount))))}</tr>` +
+                  list.map((r) => `<tr><td>${esc(r.name)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`).join("")
+              : "";
+          })
           .join("")}<tr class="tot"><td>Total</td><td></td>${cell(money(sum(bills.map((b) => b.amount))))}</tr></table></div>`
       : `<p class="muted">Nothing expected in the next ${P.billDays} days.</p>`;
 
