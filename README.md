@@ -116,9 +116,13 @@ change the featured picks. The web config in [`assets/firebase-config.js`](asset
 design. Signing in with any other account shows the rules with that account's UID filled in, which is how the owner
 sets them up the first time.
 
-- **Private tools**: grouped links to Pat's own tools (personal finance apps and the like), stored in the owner-only
-  Firestore doc `private/tools` as `{ list: [{ name, url, group?, note? }] }`, never in this repo. Add one with
-  "Add tool" (https links only). A link only hides where a tool is; the tool still needs its own sign-in.
+- **Dashboard** (the default tab, meant as the browser's new-tab page): a search bar (Google by default; DuckDuckGo,
+  Bing, Brave, Kagi, Perplexity or any `https://…%s` address under Customize) and widgets that can be added, removed,
+  made wide or narrow, and dragged into any order: clock, weather (Open-Meteo, no key), bookmarks, notes and private
+  tools. Layout and settings live in the owner-only Firestore doc `private/dashboard`; private tool links stay in
+  `private/tools` as `{ list: [{ name, url, group?, note? }] }`, never in this repo. A tool link only hides where a
+  tool is; the tool still needs its own sign-in. [`extensions/new-tab/`](extensions/new-tab/) is a no-permission
+  Chrome/Edge extension that opens the dashboard in every new tab.
 - **Featured**: pick and order exactly three visible projects. Saving writes `public/featured` (`{ slugs: [3] }`,
   readable by anyone, writable only by the owner, and the rules reject anything but three). The projects page reads
   it over Firestore's REST API on load, so the change is live at once; if Firebase can't be reached it falls back to
