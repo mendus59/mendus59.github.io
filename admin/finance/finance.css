@@ -121,6 +121,11 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .manual-row .btn-row { justify-content: flex-end; }
 .manual-row label.check { align-self: center; }
 .nw-tiles { margin-top: 14px; }
+.tx-search { width: 160px !important; padding: 4px 8px !important; font-size: 0.85rem; }
+.tx-tbl td:nth-child(2), .tx-tbl th:nth-child(2) { white-space: normal; min-width: 180px; text-align: left; }
+.tx-sub { display: block; font-size: 0.75rem; }
+.tx-cat { width: 170px !important; padding: 4px 8px !important; font-size: 0.85rem; }
+.tx-rule { margin-top: 4px; font-size: 0.78rem; text-align: left; }
 .manual-row label.check input { width: auto; }
 
 /* ---------- Settings ---------- */

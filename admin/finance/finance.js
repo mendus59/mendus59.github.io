@@ -26,7 +26,7 @@
 import * as owner from "../owner.js";
 import { renderSpending, renderAccounts, tipAttrs } from "./widgets.js";
 import { renderNetWorth } from "./networth.js";
-import { buildSnapshot } from "./model.js";
+import { buildSnapshot, withDefaults } from "./model.js";
 import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 
@@ -382,11 +382,13 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, balances, property, ...txs] = await Promise.all([
+    const [accounts, debts, balances, property, amazon, overrides, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
       readJsonDoc("fin_balances"),
       readJsonDoc("fin_property"),
+      readJsonDoc("fin_amazon"),
+      readJsonDoc("fin_tx_overrides"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
     state.live = {
@@ -394,6 +396,8 @@ async function loadData() {
       debts: debts || [],
       balances: balances || {},
       property: property || {},
+      amazon: amazon || null,
+      overrides: overrides || { tx: {} },
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
       syncedAt: index.syncedAt,
       status,
@@ -425,6 +429,29 @@ function rebuild() {
 async function saveConfig(next) {
   await owner.writeDoc("private", "finance_config", { json: JSON.stringify(next) });
   state.cfg = next;
+  rebuild();
+}
+
+// A per-charge category (null clears it). Kept in its own doc so the rules doc stays small.
+async function saveOverride(id, code) {
+  const o = { tx: { ...(state.live?.overrides?.tx || {}) } };
+  if (code) o.tx[id] = code;
+  else delete o.tx[id];
+  await owner.writeDoc("private", "fin_tx_overrides", { json: JSON.stringify(o) });
+  state.live.overrides = o;
+  rebuild();
+}
+
+async function saveAmazon(fresh) {
+  // Add to what's saved: a re-uploaded order replaces its old copy.
+  const byId = new Map((state.live?.amazon?.orders || []).map((o) => [o.id, o]));
+  for (const o of fresh) byId.set(o.id, o);
+  const orders = [...byId.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const doc = { orders, importedAt: new Date().toISOString() };
+  const json = JSON.stringify(doc);
+  if (json.length > 900000) throw new Error("That's more order history than fits; use a shorter date range.");
+  await owner.writeDoc("private", "fin_amazon", { json });
+  if (state.live) state.live.amazon = doc;
   rebuild();
 }
 
@@ -474,6 +501,11 @@ function drawSettings() {
     hasToken: state.hasToken,
     months: Object.keys(state.live?.months || {}).sort(),
     jointDeposits: state.snap?.jointDeposits || [],
+    amazon: { ...(state.snap?.spending?.amazon || {}), importedAt: state.live?.amazon?.importedAt, range: state.live?.amazon?.orders?.length ? [state.live.amazon.orders[0].date, state.live.amazon.orders.at(-1).date] : null },
+    saveAmazon: async (orders) => {
+      await saveAmazon(orders);
+      drawSettings();
+    },
     manualAccounts: state.snap?.manualAccounts || [],
     save: async (next) => {
       await saveConfig(next);
@@ -509,11 +541,33 @@ function renderTab(view) {
       return;
     }
     if (view === "spending")
-      renderSpending(root, state.snap, state.budgets, prefs, setPrefs, async (b) => {
-        await owner.writeDoc("private", "finance_budgets", b);
-        state.budgets = b;
-        draw();
-      });
+      renderSpending(
+        root,
+        state.snap,
+        state.budgets,
+        prefs,
+        setPrefs,
+        async (b) => {
+          await owner.writeDoc("private", "finance_budgets", b);
+          state.budgets = b;
+          draw();
+        },
+        state.live
+          ? {
+              customCats: [...new Set([...withDefaults(state.cfg).catRules, ...withDefaults(state.cfg).amazonRules].map((r) => r.cat))],
+              setCategory: async (id, code, after) => {
+                await saveOverride(id, code);
+                draw();
+                after?.();
+              },
+              addRule: async (cat, match) => {
+                const cfg = withDefaults(state.cfg);
+                await saveConfig({ ...state.cfg, catRules: [...cfg.catRules, { cat, match }] });
+                draw();
+              },
+            }
+          : {},
+      );
     else if (view === "networth") renderNetWorth(root, state.snap, tipAttrs);
     else renderAccounts(root, state.snap, prefs, setPrefs);
   };

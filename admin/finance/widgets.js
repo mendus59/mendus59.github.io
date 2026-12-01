@@ -1,3 +1,5 @@
+import { catCode, PLAID_CATEGORIES, EXCLUDED } from "./categorize.js";
+
 // Spending and Accounts tabs of the finance dashboard. Everything is drawn from the snapshot (no numbers in this file).
 // Charts are plain SVG with one hover/focus tooltip; every value is also in a table or label.
 //
@@ -154,7 +156,8 @@ const noData = (what) => `<p class="muted">No ${what} in this snapshot yet. The 
 
 // ---------- Spending tab ----------
 
-export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets) {
+// actions: { setCategory(txId, code | null), addRule(category, text), customCats: [label] } for the Transactions list.
+export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets, actions = {}) {
   const sp = snap.spending;
   if (!sp?.months?.length) {
     root.innerHTML = `<div class="panel">${noData("spending data")}</div>`;
@@ -176,6 +179,8 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     subFreq: "all",
     billDays: "30",
     openCat: "",
+    txQ: "",
+    txCat: "",
     ...prefs,
   };
   if (!months.some((m) => m.key === P.month)) P.month = months.at(-1).key;
@@ -212,7 +217,18 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
         <select data-p="catTop" aria-label="Show">${opts([["all", "All"], ["5", "Top 5"], ["10", "Top 10"]], P.catTop)}</select>
       </div></div>
     ${cats.length ? `<div class="fin-scroll"><table class="viz-tbl" id="catTbl2"></table></div><div id="catSubs"></div>` : noData("category data")}
-    <p class="fin-note">Plaid's main categories. Select one to see its subcategories. A charge Plaid mislabels is counted under that label.</p>
+    <p class="fin-note">Plaid's main categories, with your fixes and rules applied. Select one to see its subcategories. Fix a mislabeled charge under Transactions below.</p>
+  </div>
+
+  <div class="panel">
+    <div class="viz-head"><h2 class="fin-h">Transactions · ${esc(spanTxt)}</h2>
+      <div class="viz-opts">
+        <input data-p="txQ" type="search" placeholder="Search" aria-label="Search transactions" value="${esc(P.txQ)}" class="tx-search">
+        <select data-p="txCat" aria-label="Category">${opts([["", "All categories"], ...[...catNames, "Not spending"].map((c) => [c, c])], P.txCat)}</select>
+      </div></div>
+    <div id="txList"></div>
+    <datalist id="catOptions">${catChoices(catNames, actions.customCats).map((c) => `<option value="${esc(c)}"></option>`).join("")}</datalist>
+    <p class="fin-note">Type or pick a category to fix a charge; clear it to go back to automatic. "Not spending" leaves it out everywhere. Amazon charges matched to your order history are split by item (Settings → Categories &amp; Amazon).</p>
   </div>
 
   <div class="panel">
@@ -241,7 +257,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   <div class="fin-two fin-two-flush">
     <div class="panel">
       <div class="viz-head"><h2 class="fin-h">Subscriptions</h2>
-        <select data-p="subFreq" aria-label="Frequency">${opts([["all", "All"], ["monthly", "Monthly"], ["annual", "Annual"]], P.subFreq)}</select></div>
+        <select data-p="subFreq" aria-label="Frequency">${opts([["all", "All"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Annual"]], P.subFreq)}</select></div>
       <div id="subs"></div>
     </div>
     <div class="panel">
@@ -371,7 +387,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   // Subscriptions & bills
   const rec = snap.recurring;
   const subs = (rec || []).filter((r) => r.kind === "subscription" && (P.subFreq === "all" || r.freq === P.subFreq));
-  const monthlyCost = (r) => (r.freq === "annual" ? r.amount / 12 : r.freq === "weekly" ? (r.amount * 52) / 12 : r.amount);
+  const monthlyCost = (r) => (r.freq === "annual" ? r.amount / 12 : r.freq === "quarterly" ? r.amount / 3 : r.freq === "weekly" ? (r.amount * 52) / 12 : r.amount);
   $("#subs").innerHTML = !rec
     ? noData("recurring charges")
     : subs.length
@@ -446,10 +462,56 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     }
   };
 
+  // Transactions
+  const allTx = keys.flatMap((k) => sp.tx?.[k] || []);
+  const q = String(P.txQ || "").toLowerCase();
+  const shown = allTx.filter((t) => (!P.txCat || t.cat === P.txCat) && (!q || `${t.n} ${(t.items || []).join(" ")} ${t.a}`.toLowerCase().includes(q)));
+  const VIA = { amazon: "Amazon order", rule: "your rule", you: "your fix" };
+  $("#txList").innerHTML = shown.length
+    ? `<div class="fin-scroll"><table class="viz-tbl tx-tbl"><tr><th>Date</th><th>Charge</th><th>Amount</th><th>Category</th></tr>${shown
+        .slice(0, 200)
+        .map(
+          (t) => `<tr><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
+          <td><input class="tx-cat" list="catOptions" data-tx="${esc(t.id)}" data-name="${esc(t.n)}" value="${esc(t.cat)}" aria-label="Category for ${esc(t.n)}"${actions.setCategory ? "" : " disabled"}><div class="tx-rule" hidden></div></td></tr>`,
+        )
+        .join("")}</table></div>${shown.length > 200 ? `<p class="fin-note">Showing 200 of ${shown.length}. Search to narrow it down.</p>` : ""}`
+    : `<p class="muted">No transactions match.</p>`;
+  $("#txList").querySelectorAll(".tx-cat").forEach((inp) =>
+    inp.addEventListener("change", async () => {
+      const label = inp.value.trim();
+      const code = !label ? null : /^not spending$/i.test(label) ? EXCLUDED : catCode(label);
+      inp.disabled = true;
+      try {
+        await actions.setCategory(inp.dataset.tx, code, () => {
+          // Offer a rule for the merchant, shown after the redraw.
+          if (!code || code === EXCLUDED) return;
+          const row = root.querySelector(`.tx-cat[data-tx="${CSS.escape(inp.dataset.tx)}"]`);
+          const box = row?.parentElement.querySelector(".tx-rule");
+          if (!box) return;
+          const name = inp.dataset.name;
+          box.hidden = false;
+          box.innerHTML = `<button type="button" class="linkish">Always file “${esc(name)}” as ${esc(label)}</button>`;
+          box.querySelector("button").onclick = () => actions.addRule(label, name.toLowerCase());
+        });
+      } catch (err) {
+        inp.disabled = false;
+        inp.setCustomValidity(err?.message || "Couldn't save.");
+        inp.reportValidity();
+      }
+    }),
+  );
+
   // Filters
   root.querySelectorAll("[data-p]").forEach((el) =>
     el.addEventListener("change", () => setPrefs({ [el.dataset.p]: el.type === "number" ? +el.value : el.value })),
   );
+}
+
+// Category names to offer: Plaid's spending categories, your own, and the ones in your data.
+function catChoices(present, custom = []) {
+  const pretty = (code) => code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ").replace(/ and /g, " & ");
+  const plaid = PLAID_CATEGORIES.filter((c) => !/^(INCOME|TRANSFER_)/.test(c)).map(pretty);
+  return [...new Set([...plaid, ...custom, ...present, "Not spending"])].sort((a, b) => a.localeCompare(b));
 }
 
 function fmtDate(d) {

@@ -3,6 +3,7 @@
 // No numbers live in this file: the defaults below are placeholders until the owner saves Settings.
 
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
+import { categorize, EXCLUDED } from "./categorize.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -27,6 +28,9 @@ export const DEFAULT_CONFIG = {
   avgTo: "",
   oneOffs: [], // [{ month: "YYYY-MM", match: "text" }] left out of the category projection
   notSpending: ["TRANSFER_IN", "TRANSFER_OUT", "INCOME", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"], // Plaid categories
+  catRules: [{ cat: "Subscriptions", match: "prime video channels, amazon channels" }], // text in a charge -> category
+  amazonRules: [{ cat: "Subscriptions", match: "channel, subscription, prime membership, kindle unlimited, audible" }, { cat: "Household", match: "detergent, air filter, furnace filter, paper towel, toilet paper, trash bag, dish soap, dishwasher, cleaner, sponge, light bulb, batteries" }],
+  amazonDefault: "", // category for Amazon items no rule matches; blank keeps Plaid's
   spendingScope: "household", // household (personal + joint) | personal | joint | all
   manual: [], // accounts Plaid can't reach: [{ id, name, institution?, kind, balance, asOf, apr?, payment?, paymentsLeft?, dueDay?, match? }]
 };
@@ -108,8 +112,9 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const acct = new Map(raw.accounts.map((a) => [a.id, a]));
   const role = (id) => (acct.has(id) ? roleOf(acct.get(id), cfg) : "unassigned");
   const isBank = (id) => acct.get(id)?.type === "depository";
-  const txs = Object.values(raw.months).flat().filter((t) => acct.has(t.a));
-  const notSpending = new Set(cfg.notSpending);
+  const fixed = categorize(Object.values(raw.months).flat().filter((t) => acct.has(t.a)), cfg, raw.amazon, raw.overrides);
+  const txs = fixed.txs;
+  const notSpending = new Set([...cfg.notSpending, EXCLUDED]);
   const curKey = keyOf(now);
   const today = now.toISOString().slice(0, 10);
   const attr = (d) => (+d.slice(8, 10) >= +cfg.cutoffDay ? addMonths(d.slice(0, 7), 1) : d.slice(0, 7));
@@ -422,34 +427,44 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     }
     spending.daily[k] = [...days.values()];
   }
+  // Every charge behind those numbers (plus ones you marked "not spending"), for the Transactions list.
+  spending.tx = {};
+  const listed = [...sSpendClean, ...scoped.filter((t) => t.c1 === EXCLUDED && !moved.has(t.id))];
+  for (const k of spKeys)
+    spending.tx[k] = listed
+      .filter((t) => t.d.slice(0, 7) === k)
+      .sort((a, b) => b.d.localeCompare(a.d))
+      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p }));
+  spending.amazon = { ...fixed.amazon, orders: raw.amazon?.orders?.length || 0 };
 
   // Recurring: the same merchant charged at a steady interval over more than 30 days.
   const recurring = [];
   const groups = new Map();
   for (const t of sSpendClean.filter((t) => t.amt > 0 && !t.p && t.d >= addMonths(curKey, -13))) {
-    const k = (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
+    // An Amazon charge matched to a single item (a channel subscription, Subscribe & Save) repeats by item, not by "Amazon".
+    const k = t.via === "amazon" && t.items?.length === 1 ? `amazon:${t.items[0].toLowerCase()}` : (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
-  for (const list of groups.values()) {
+  for (const [k, list] of groups) {
     if (list.length < 2) continue;
     list.sort((a, b) => a.d.localeCompare(b.d));
     const gaps = list.slice(1).map((t, i) => daysBetween(list[i].d, t.d));
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
     const g = med(gaps);
-    const freq = g >= 6 && g <= 8 ? "weekly" : g >= 25 && g <= 35 ? "monthly" : g >= 350 && g <= 380 ? "annual" : null;
+    const freq = g >= 6 && g <= 8 ? "weekly" : g >= 25 && g <= 35 ? "monthly" : g >= 80 && g <= 100 ? "quarterly" : g >= 350 && g <= 380 ? "annual" : null;
     if (!freq || (freq !== "annual" && list.length < 3) || daysBetween(list[0].d, list.at(-1).d) <= 30) continue;
     const amt = med(list.map((t) => t.amt));
     if (list.slice(-3).some((t) => Math.abs(t.amt - amt) > amt * 0.25)) continue;
     const last = list.at(-1);
     const step = { weekly: 7, monthly: 0, annual: 0 }[freq];
     let next;
-    if (freq === "monthly") next = addMonths(last.d.slice(0, 7), 1) + last.d.slice(7);
+    if (freq === "monthly" || freq === "quarterly") next = addMonths(last.d.slice(0, 7), freq === "monthly" ? 1 : 3) + last.d.slice(7);
     else if (freq === "annual") next = String(+last.d.slice(0, 4) + 1) + last.d.slice(4);
     else next = new Date(new Date(`${last.d}T12:00:00`).getTime() + step * 864e5).toISOString().slice(0, 10);
-    if (daysBetween(next, today) > 45) continue; // stopped
+    if (daysBetween(next, today) > (freq === "quarterly" ? 120 : 45)) continue; // stopped
     const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(last.c1) || /INSURANCE/.test(last.c2 || "");
-    recurring.push({ name: last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal" });
+    recurring.push({ name: k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal" });
   }
 
   // ---- Accounts tab ----
