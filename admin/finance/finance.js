@@ -195,6 +195,8 @@ function render() {
     .map((a) => `<div class="fin-alert ${a.level === "warn" ? "warn" : ""}"><b>${esc(a.title)}</b> ${esc(a.text)}</div>`)
     .join("");
 
+  drawUnusual(s);
+
   // Target
   $("targetTitle").textContent = `Contract work target · ${s.next.label}`;
   $("targetAmt").textContent = money(c.mAmt);
@@ -434,12 +436,43 @@ async function saveConfig(next) {
 
 // A per-charge category (null clears it). Kept in its own doc so the rules doc stays small.
 async function saveOverride(id, code) {
-  const o = { tx: { ...(state.live?.overrides?.tx || {}) } };
+  const o = { ...(state.live?.overrides || {}), tx: { ...(state.live?.overrides?.tx || {}) } };
   if (code) o.tx[id] = code;
   else delete o.tx[id];
   await owner.writeDoc("private", "fin_tx_overrides", { json: JSON.stringify(o) });
   state.live.overrides = o;
   rebuild();
+}
+
+// Unusual activity on the overview; "Looks fine" hides an item for good (kept with the per-charge fixes).
+function drawUnusual(s) {
+  const u = s.unusual;
+  const el = $("unusual");
+  if (!u) return void (el.innerHTML = "");
+  const fine = (key) => (state.live ? `<button class="btn btn-sm" type="button" data-seen="${esc(key)}">Looks fine</button>` : "");
+  const items = [
+    ...u.charges.map(
+      (c) => `<div class="fin-alert warn odd-row"><div><b>Unusual charge: ${esc(c.n)} ${money(c.amt)}</b> <span class="muted">${esc(fmtDay(c.d))} · ${esc(c.a)} · ${esc(c.cat)}</span><br>${esc(c.why)}.</div>${fine(c.key)}</div>`,
+    ),
+    ...u.swings.map(
+      (w) => `<div class="fin-alert warn odd-row"><div><b>${esc(w.account)} moved ${signed(w.change)}</b> <span class="muted">${esc(fmtDay(w.d0))} to ${esc(fmtDay(w.d1))} · ${money(w.from)} → ${money(w.to)}</span><br>${esc(w.why)}</div>${fine(w.key)}</div>`,
+    ),
+  ];
+  el.innerHTML =
+    items.join("") +
+    (u.dismissed && state.live ? `<p class="muted fin-sub">${u.dismissed} marked fine. <button class="link-btn" type="button" id="unseeAll">Show again</button></p>` : "");
+  el.querySelectorAll("[data-seen]").forEach((b) => (b.onclick = () => ((b.disabled = true), saveSeen({ ...(state.live.overrides?.seen || {}), [b.dataset.seen]: 1 }))));
+  const un = el.querySelector("#unseeAll");
+  if (un) un.onclick = () => ((un.disabled = true), saveSeen({}));
+}
+const fmtDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+async function saveSeen(seen) {
+  const o = { ...(state.live.overrides || {}), tx: { ...(state.live.overrides?.tx || {}) }, seen };
+  await owner.writeDoc("private", "fin_tx_overrides", { json: JSON.stringify(o) });
+  state.live.overrides = o;
+  rebuild();
+  if (state.snap) render();
 }
 
 async function saveAmazon(fresh) {
