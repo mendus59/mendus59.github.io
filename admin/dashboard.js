@@ -1,7 +1,9 @@
 // Dashboard: the admin's landing page, meant to be the browser's new-tab page. A search bar (engine configurable)
-// and widgets that can be added, removed, resized and dragged into any order.
+// and widgets you can place anywhere on a 12-column grid: drag a widget's title bar to move it, its corner to resize it.
 // Layout and widget settings live in the owner-only Firestore doc private/dashboard:
-//   { search: { engine, custom? }, widgets: [{ id, type, size: "s" | "w", ...settings }] }
+//   { search: { engine, custom? }, widgets: [{ id, type, x, y, w, h, ...settings }] }
+// x and w count grid columns (0-11, 1-12); y and h count rows of ROW px. Older layouts with size "s" | "w" are
+// placed automatically the first time.
 // Private tool links stay in private/tools ({ list: [{ name, url, group?, note? }] }) and show in the Tools widget.
 // The search choice is also cached in this browser so the search bar works before sign-in finishes.
 
@@ -31,12 +33,66 @@ export const ENGINES = {
 };
 
 const TYPES = {
-  clock: { name: "Clock", size: "s", make: () => ({ hour24: false }) },
-  weather: { name: "Weather", size: "s", make: () => ({ place: "", lat: null, lon: null, units: "fahrenheit" }) },
-  bookmarks: { name: "Bookmarks", size: "w", make: () => ({ title: "Bookmarks", links: [] }) },
-  notes: { name: "Notes", size: "s", make: () => ({ title: "Notes", text: "" }) },
-  tools: { name: "Private tools", size: "w", make: () => ({}) },
+  clock: { name: "Clock", size: "s", dims: [3, 4], make: () => ({ hour24: false }) },
+  weather: { name: "Weather", size: "s", dims: [5, 8], make: () => ({ place: "", lat: null, lon: null, units: "fahrenheit" }) },
+  bookmarks: { name: "Bookmarks", size: "w", dims: [8, 5], make: () => ({ title: "Bookmarks", links: [] }) },
+  notes: { name: "Notes", size: "s", dims: [4, 7], make: () => ({ title: "Notes", text: "" }) },
+  tools: { name: "Private tools", size: "w", dims: [8, 6], make: () => ({}) },
 };
+
+// ---------- grid layout ----------
+
+export const COLS = 12;
+export const ROW = 40; // px per row unit
+const GAP = 16;
+const MIN_W = 2,
+  MIN_H = 3;
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const clampBox = (b) => {
+  b.w = Math.max(MIN_W, Math.min(COLS, Math.round(+b.w) || 4));
+  b.h = Math.max(MIN_H, Math.round(+b.h) || 6);
+  b.x = Math.max(0, Math.min(COLS - b.w, Math.round(+b.x) || 0));
+  b.y = Math.max(0, Math.round(+b.y) || 0);
+  return b;
+};
+// First free spot, scanning rows top to bottom.
+function firstFit(placed, w, h) {
+  for (let y = 0; ; y++) for (let x = 0; x + w <= COLS; x++) if (!placed.some((p) => overlaps(p, { x, y, w, h }))) return { x, y };
+}
+// Widgets saved before free layout (size "s" | "w") get a place in their old order.
+export function migrate(widgets) {
+  const placed = [];
+  for (const w of widgets) {
+    if (Number.isFinite(w.x) && Number.isFinite(w.y) && Number.isFinite(w.w) && Number.isFinite(w.h)) {
+      placed.push(clampBox(w));
+      continue;
+    }
+    const [dw, dh] = TYPES[w.type]?.dims ?? [4, 6];
+    const width = w.size === "w" ? Math.max(dw, 8) : w.size === "s" ? Math.min(dw, 5) : dw;
+    Object.assign(w, firstFit(placed, width, dh), { w: width, h: dh });
+    delete w.size;
+    placed.push(w);
+  }
+  return widgets;
+}
+// Keep `fixed` where it is and push anything overlapping down. Gaps are allowed, so widgets stay where you put them;
+// compact() floats everything up (the Tidy up button).
+export function settle(widgets, fixed) {
+  const order = [...widgets].sort((a, b) => (a === fixed ? -1 : b === fixed ? 1 : a.y - b.y || a.x - b.x));
+  const placed = [];
+  for (const w of order) {
+    if (w !== fixed) {
+      while (placed.some((p) => overlaps(p, w))) w.y = Math.max(...placed.filter((p) => overlaps(p, w)).map((p) => p.y + p.h));
+    }
+    placed.push(w);
+  }
+  return widgets;
+}
+export function compact(widgets) {
+  for (const w of [...widgets].sort((a, b) => a.y - b.y || a.x - b.x))
+    while (w.y > 0 && !widgets.some((o) => o !== w && overlaps(o, { ...w, y: w.y - 1 }))) w.y--;
+  return widgets;
+}
 
 const DEFAULT = () => ({
   search: { engine: "google" },
@@ -102,11 +158,19 @@ export function wireSearch() {
     state.editing = !state.editing;
     render();
   });
+  $("dash-tidy").addEventListener("click", () => {
+    compact(state.dash.widgets);
+    save();
+    render();
+  });
   $("dash-add").addEventListener("change", () => {
     const type = $("dash-add").value;
     $("dash-add").value = "";
     if (!TYPES[type]) return;
-    state.dash.widgets.unshift({ id: uid(), type, size: TYPES[type].size, ...TYPES[type].make() });
+    const [w, h] = TYPES[type].dims;
+    const nw = { id: uid(), type, x: 0, y: 0, w, h, ...TYPES[type].make() };
+    state.dash.widgets.unshift(nw);
+    settle(state.dash.widgets, nw);
     save();
     render();
   });
@@ -131,6 +195,9 @@ export async function loadDashboard() {
   try {
     const [dash, tools] = await Promise.all([owner.readDoc("private", "dashboard"), owner.readDoc("private", "tools")]);
     state.dash = dash?.widgets ? { search: dash.search ?? { engine: "google" }, widgets: dash.widgets } : DEFAULT();
+    const before = JSON.stringify(state.dash.widgets);
+    settle(migrate(state.dash.widgets));
+    if (JSON.stringify(state.dash.widgets) !== before && dash?.widgets) save(0);
     state.tools = Array.isArray(tools?.list) ? tools.list : [];
     state.loaded = true;
     try {
@@ -196,37 +263,39 @@ function render() {
   $("dashboard").classList.toggle("is-editing", state.editing);
   renderSearchLabel();
   const grid = $("dash-grid");
-  grid.replaceChildren(...state.dash.widgets.map((w, i) => widget(w, i)));
+  // DOM order follows the layout, so the one-column phone view and keyboard order read top-left to bottom-right.
+  const order = [...state.dash.widgets].sort((a, b) => a.y - b.y || a.x - b.x);
+  grid.replaceChildren(...order.map((w) => widget(w, state.dash.widgets.indexOf(w))));
+  placeAll();
   if (!state.dash.widgets.length)
     grid.innerHTML = `<p class="muted">No widgets. Press Customize and add one.</p>`;
 }
 
 function widget(w, i) {
   const el = document.createElement("section");
-  el.className = `widget widget--${w.type}${w.size === "w" ? " is-wide" : ""}`;
+  el.className = `widget widget--${w.type}`;
   el.dataset.id = w.id;
   const head = document.createElement("div");
   head.className = "widget-head";
   head.innerHTML = `<h2>${esc(widgetTitle(w))}</h2>`;
   if (state.editing) {
-    const n = state.dash.widgets.length;
     head.insertAdjacentHTML(
       "beforeend",
       `<div class="widget-tools">
-        <span class="drag-handle" title="Drag to move" aria-hidden="true">⠿</span>
-        <button class="btn btn-sm" type="button" data-act="left" aria-label="Move ${esc(widgetTitle(w))} earlier" ${i === 0 ? "disabled" : ""}>←</button>
-        <button class="btn btn-sm" type="button" data-act="right" aria-label="Move ${esc(widgetTitle(w))} later" ${i === n - 1 ? "disabled" : ""}>→</button>
-        <button class="btn btn-sm" type="button" data-act="size">${w.size === "w" ? "Narrow" : "Wide"}</button>
+        <button class="drag-handle" type="button" data-grip="move" title="Drag to move, or use the arrow keys" aria-label="Move ${esc(widgetTitle(w))}: drag, or press the arrow keys">⠿</button>
         <button class="btn btn-sm btn-danger" type="button" data-act="remove" aria-label="Remove ${esc(widgetTitle(w))}">✕</button>
       </div>`,
     );
-    head.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => widgetAction(b.dataset.act, i)));
-    el.draggable = true;
-    wireDrag(el);
+    head.querySelector("[data-act]").addEventListener("click", () => widgetAction("remove", i));
+    el.insertAdjacentHTML(
+      "beforeend",
+      `<button class="resize-handle" type="button" data-grip="size" title="Drag to resize, or use the arrow keys" aria-label="Resize ${esc(widgetTitle(w))}: drag, or press the arrow keys"></button>`,
+    );
   }
   const body = document.createElement("div");
   body.className = "widget-body";
-  el.append(head, body);
+  el.prepend(head, body);
+  if (state.editing) wireGrip(el, w);
   (RENDER[w.type] ?? ((_, b) => (b.textContent = "Unknown widget")))(w, body);
   return el;
 }
@@ -235,49 +304,77 @@ const widgetTitle = (w) => (w.type === "bookmarks" || w.type === "notes" ? w.tit
 
 function widgetAction(act, i) {
   const W = state.dash.widgets;
-  if (act === "left" && i > 0) [W[i - 1], W[i]] = [W[i], W[i - 1]];
-  if (act === "right" && i < W.length - 1) [W[i + 1], W[i]] = [W[i], W[i + 1]];
-  if (act === "size") W[i].size = W[i].size === "w" ? "s" : "w";
   if (act === "remove") {
     if (!confirm(`Remove the ${widgetTitle(W[i])} widget?`)) return;
     W.splice(i, 1);
+    settle(W);
   }
   save();
   render();
 }
 
-// Drag a widget onto another to put it in that spot.
-let dragId = null;
-function wireDrag(el) {
-  el.addEventListener("dragstart", (e) => {
-    if (e.target.closest("input, textarea, select, button")) return e.preventDefault();
-    dragId = el.dataset.id;
-    el.classList.add("is-dragging");
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", dragId);
-  });
-  el.addEventListener("dragend", () => {
-    dragId = null;
-    el.classList.remove("is-dragging");
-    document.querySelectorAll(".widget.drop-target").forEach((x) => x.classList.remove("drop-target"));
-  });
-  el.addEventListener("dragover", (e) => {
-    if (!dragId || dragId === el.dataset.id) return;
-    e.preventDefault();
-    el.classList.add("drop-target");
-  });
-  el.addEventListener("dragleave", () => el.classList.remove("drop-target"));
-  el.addEventListener("drop", (e) => {
-    e.preventDefault();
-    const W = state.dash.widgets;
-    const from = W.findIndex((w) => w.id === dragId);
-    const to = W.findIndex((w) => w.id === el.dataset.id);
-    if (from < 0 || to < 0 || from === to) return;
-    const [moved] = W.splice(from, 1);
-    W.splice(to, 0, moved);
-    save();
-    render();
-  });
+// Position every widget element from its box. Set through the style object, which the page's CSP allows.
+function placeAll() {
+  for (const el of $("dash-grid").querySelectorAll(".widget")) {
+    const w = state.dash.widgets.find((x) => x.id === el.dataset.id);
+    if (!w) continue;
+    el.style.gridColumn = `${w.x + 1} / span ${w.w}`;
+    el.style.gridRow = `${w.y + 1} / span ${w.h}`;
+  }
+}
+
+const isStacked = () => matchMedia("(max-width: 720px)").matches;
+
+// Drag the grip to move, the corner to resize (pointer events, so mouse, pen and touch all work). The layout snaps
+// to the grid as you go and other widgets make room. Arrow keys on a grip do the same one cell at a time.
+function wireGrip(el, w) {
+  for (const grip of el.querySelectorAll("[data-grip]")) {
+    const mode = grip.dataset.grip;
+    grip.addEventListener("pointerdown", (e) => {
+      if (isStacked() || e.button !== 0) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      const grid = $("dash-grid").getBoundingClientRect();
+      const colW = (grid.width - GAP * (COLS - 1)) / COLS + GAP;
+      const rowH = ROW + GAP;
+      const start = { x: w.x, y: w.y, w: w.w, h: w.h, px: e.clientX, py: e.clientY };
+      el.classList.add("is-dragging");
+      const move = (ev) => {
+        const dx = Math.round((ev.clientX - start.px) / colW),
+          dy = Math.round((ev.clientY - start.py) / rowH);
+        const next = mode === "move" ? { ...start, x: start.x + dx, y: start.y + dy } : { ...start, w: start.w + dx, h: start.h + dy };
+        if (mode === "size") next.w = Math.min(next.w, COLS - start.x);
+        clampBox(next);
+        if (next.x === w.x && next.y === w.y && next.w === w.w && next.h === w.h) return;
+        Object.assign(w, { x: next.x, y: next.y, w: next.w, h: next.h });
+        settle(state.dash.widgets, w);
+        placeAll();
+      };
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointercancel", up);
+        el.classList.remove("is-dragging");
+        settle(state.dash.widgets);
+        save();
+        render();
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+      grip.addEventListener("pointercancel", up);
+    });
+    grip.addEventListener("keydown", (e) => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!d || isStacked()) return;
+      e.preventDefault();
+      if (mode === "move") Object.assign(w, clampBox({ ...w, x: w.x + d[0], y: w.y + d[1] }));
+      else Object.assign(w, clampBox({ ...w, w: Math.min(COLS - w.x, w.w + d[0]), h: w.h + d[1] }));
+      settle(state.dash.widgets, w);
+      save();
+      render();
+      $("dash-grid").querySelector(`.widget[data-id="${CSS.escape(w.id)}"] [data-grip="${mode}"]`)?.focus();
+    });
+  }
 }
 
 // ---------- widgets ----------

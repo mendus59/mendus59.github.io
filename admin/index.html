@@ -120,7 +120,8 @@
         <label id="dash-custom-row" hidden>Custom search address <small class="muted">use %s where the words go</small>
           <input id="dash-custom" type="url" placeholder="https://example.com/search?q=%s"></label>
         <label>Add a widget <select id="dash-add"></select></label>
-        <p class="muted note">Drag a widget by its ⠿ handle (or use ← →) to move it.</p>
+        <div><button id="dash-tidy" class="btn btn-sm" type="button">Tidy up</button></div>
+        <p class="muted note">Drag a widget by its ⠿ handle to move it anywhere, and drag its bottom-right corner to resize it. With a handle focused, the arrow keys move or resize one step. Tidy up closes the gaps. On a phone, widgets stack in one column.</p>
         <p id="dash-error" class="error" role="alert"></p>
       </div>
       <div id="dash-grid" class="dash-grid"></div>
