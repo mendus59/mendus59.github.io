@@ -471,7 +471,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     ? `<div class="fin-scroll"><table class="viz-tbl tx-tbl"><tr><th>Date</th><th>Charge</th><th>Amount</th><th>Category</th></tr>${shown
         .slice(0, 200)
         .map(
-          (t) => `<tr><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
+          (t) => `<tr><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}${t.u ? ` <span class="fin-pill odd-pill" title="${esc(t.u)}">unusual</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
           <td><input class="tx-cat" list="catOptions" data-tx="${esc(t.id)}" data-name="${esc(t.n)}" value="${esc(t.cat)}" aria-label="Category for ${esc(t.n)}"${actions.setCategory ? "" : " disabled"}><div class="tx-rule" hidden></div></td></tr>`,
         )
         .join("")}</table></div>${shown.length > 200 ? `<p class="fin-note">Showing 200 of ${shown.length}. Search to narrow it down.</p>` : ""}`

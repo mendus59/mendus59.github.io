@@ -87,6 +87,12 @@ export function renderSettings(root, ctx) {
       <label>Spending tab covers<select name="spendingScope">${[["household", "Personal + joint"], ["personal", "Personal only"], ["joint", "Joint only"], ["all", "Every linked account"]].map(([v, t]) => `<option value="${v}"${v === cfg.spendingScope ? " selected" : ""}>${t}</option>`).join("")}</select></label>
       <label>Plaid categories that aren't spending<small class="muted">Comma-separated codes (primary or detailed).</small><input name="notSpending" value="${esc(cfg.notSpending.join(", "))}"></label>
     </div></fieldset>
+    <fieldset><legend>Unusual activity</legend><div class="set-grid">
+      <label>Flag any charge of ($)<small class="muted">Unless you've paid about that much there twice before.</small><input name="alertLarge" type="number" min="0" step="50" value="${esc(cfg.alertLarge)}"></label>
+      <label>Check charges from ($)<small class="muted">Against their category and merchant.</small><input name="alertMin" type="number" min="0" step="10" value="${esc(cfg.alertMin)}"></label>
+      <label>Flag balance swings of ($)<small class="muted">Week to week, beyond what transactions and transfers explain.</small><input name="swingMin" type="number" min="0" step="100" value="${esc(cfg.swingMin)}"></label>
+      <label>and at least (% of balance)<input name="swingPct" type="number" min="0" max="100" step="1" value="${esc(cfg.swingPct)}"></label>
+    </div></fieldset>
     <div class="btn-row"><button class="btn btn-primary" type="submit">Save rules</button><button class="btn" type="button" id="resetRules">Reset to defaults</button></div>
     <p class="error" role="alert" id="rulesMsg"></p>
   </form>
@@ -221,6 +227,10 @@ export function renderSettings(root, ctx) {
         .filter((p) => /^\d{4}-\d{2}$/.test(p[0]?.trim()) && p[1]?.trim())
         .map(([m, ...rest]) => ({ month: m.trim(), match: rest.join(",").trim() })),
       spendingScope: f.get("spendingScope"),
+      alertLarge: num("alertLarge", DEFAULT_CONFIG.alertLarge),
+      alertMin: num("alertMin", DEFAULT_CONFIG.alertMin),
+      swingMin: num("swingMin", DEFAULT_CONFIG.swingMin),
+      swingPct: num("swingPct", DEFAULT_CONFIG.swingPct),
       notSpending: f.get("notSpending").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
     };
     if ((next.avgFrom && !next.avgTo) || (!next.avgFrom && next.avgTo) || (next.avgFrom && next.avgFrom > next.avgTo)) {

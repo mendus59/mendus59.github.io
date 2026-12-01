@@ -136,3 +136,8 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .fin-banks { padding-left: 18px; margin: 6px 0 12px; }
 #update details summary, #manual summary { cursor: pointer; font-weight: 600; }
 #update details[open] summary { margin-bottom: 10px; }
+.odd-row { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.odd-row .btn { flex: none; }
+.odd-pill { background: color-mix(in srgb, var(--fin-amb) 22%, transparent); }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+@media (max-width: 560px) { .odd-row { flex-direction: column; gap: 8px; } }

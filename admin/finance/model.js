@@ -4,6 +4,7 @@
 
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
 import { categorize, EXCLUDED } from "./categorize.js";
+import { unusualCharges, balanceSwings } from "./outliers.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -31,6 +32,10 @@ export const DEFAULT_CONFIG = {
   catRules: [{ cat: "Subscriptions", match: "prime video channels, amazon channels" }], // text in a charge -> category
   amazonRules: [{ cat: "Subscriptions", match: "channel, subscription, prime membership, kindle unlimited, audible" }, { cat: "Household", match: "detergent, air filter, furnace filter, paper towel, toilet paper, trash bag, dish soap, dishwasher, cleaner, sponge, light bulb, batteries" }],
   amazonDefault: "", // category for Amazon items no rule matches; blank keeps Plaid's
+  alertLarge: 500, // unusual activity: any charge this size or more (unless it repeats)
+  alertMin: 100, // smallest charge checked against its category and merchant
+  swingMin: 500, // smallest balance swing to flag, in dollars
+  swingPct: 10, // ...and as a share of the balance
   spendingScope: "household", // household (personal + joint) | personal | joint | all
   manual: [], // accounts Plaid can't reach: [{ id, name, institution?, kind, balance, asOf, apr?, payment?, paymentsLeft?, dueDay?, match? }]
 };
@@ -427,6 +432,22 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     }
     spending.daily[k] = [...days.values()];
   }
+  // ---- unusual activity (dismissed ones are kept in private/fin_tx_overrides as seen) ----
+  const seen = raw.overrides?.seen || {};
+  const odd = unusualCharges(sSpendClean, cfg, today);
+  const oddWhy = new Map(odd.map((u) => [u.id, u.why.join("; ")]));
+  const swingKind = (a) => {
+    if (["ignore", "partner"].includes(roleOf(a, cfg)) || balanceKind(a, cfg) === "own") return null;
+    const t = typeOf(a);
+    return t === "checking" || t === "savings" ? "cash" : t === "credit" ? "credit" : t === "loan" ? "loan" : t === "brokerage" || t === "retirement" ? "invest" : null;
+  };
+  const swings = balanceSwings({ accounts: raw.accounts, balances: raw.balances || {}, txs, kind: swingKind, label: (a) => accountLabel(a, cfg), cfg, today });
+  const unusual = {
+    charges: odd.filter((u) => !seen[u.key]).map((u) => ({ ...u, why: u.why.join("; ").replace(/^./, (c) => c.toUpperCase()), a: accountLabel(acct.get(u.a), cfg), cat: pretty(txs.find((t) => t.id === u.id)?.c1) })),
+    swings: swings.filter((u) => !seen[u.key]),
+    dismissed: [...odd, ...swings].filter((u) => seen[u.key]).length,
+  };
+
   // Every charge behind those numbers (plus ones you marked "not spending"), for the Transactions list.
   spending.tx = {};
   const listed = [...sSpendClean, ...scoped.filter((t) => t.c1 === EXCLUDED && !moved.has(t.id))];
@@ -434,7 +455,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     spending.tx[k] = listed
       .filter((t) => t.d.slice(0, 7) === k)
       .sort((a, b) => b.d.localeCompare(a.d))
-      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p }));
+      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p, u: oddWhy.get(t.id) }));
   spending.amazon = { ...fixed.amazon, orders: raw.amazon?.orders?.length || 0 };
 
   // Recurring: the same merchant charged at a steady interval over more than 30 days.
@@ -534,6 +555,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     owed,
     names: N,
     alerts,
+    unusual,
     avgMonths: avgKeys.map(label),
     carrySince: carryKey === "none" ? "none" : label(carryKey),
     spread: +cfg.spread || 1,
