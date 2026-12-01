@@ -58,7 +58,9 @@ async function start() {
   $("start").hidden = true;
   try {
     say("Asking GitHub to prepare a link…");
-    await owner.writeDoc("private", "plaid_link", { state: "requested" });
+    // Brokerages and crypto exchanges such as Coinbase have no bank transactions; ask Plaid for investments only.
+    const mode = new URLSearchParams(location.search).get("mode") === "investments" ? "investments" : "bank";
+    await owner.writeDoc("private", "plaid_link", { state: "requested", mode });
     await startWorkflow("link");
     openPlaid(await waitForToken());
     say("Plaid is open. Pick your bank and sign in.");

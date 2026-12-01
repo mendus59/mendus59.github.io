@@ -40,6 +40,20 @@ export function paymentsToPayOff(b, p, apr) {
 }
 
 // m: a manual account from the rules. txs: every synced transaction. Returns it with today's estimates.
+// A vehicle loses a share of its value each year, plus a per-mile adjustment for driving more (or less) than average.
+export const AVG_MILES = 12000;
+export const PER_MILE = 0.1;
+export function vehicleValue(m, day) {
+  const base = +m.balance || 0;
+  if (!base || !m.asOf) return base;
+  const yrs = days(m.asOf, day) / 365.25;
+  const r = (m.deprRate === undefined || m.deprRate === "" ? 15 : +m.deprRate) / 100;
+  const miles = m.milesPerYear === undefined || m.milesPerYear === "" ? AVG_MILES : +m.milesPerYear;
+  const v = base * Math.pow(1 - r, yrs) - (miles - AVG_MILES) * yrs * PER_MILE;
+  return r2(Math.max(base * 0.1, v));
+}
+const autoVehicle = (m) => m.kind === "vehicle" && m.autoValue !== false && +m.balance > 0;
+
 // valuation: the synced home value estimate for a property ({ address, value, low, high, at, history }), if any.
 export function estimateManual(m, txs, today, valuation) {
   const asOf = m.asOf || today;
@@ -57,6 +71,7 @@ export function estimateManual(m, txs, today, valuation) {
   let interestPaid = 0;
   const valued = m.kind === "property" && m.autoValue !== false && valuation?.value && valuation.address === m.address ? valuation : null;
   if (valued) balance = valued.value;
+  if (autoVehicle(m)) balance = vehicleValue(m, today);
   if (isDebtKind(m.kind)) {
     // Daily simple interest between payments (how most student loans work); each payment covers interest first.
     let last = asOf;
@@ -163,6 +178,7 @@ export function netWorth({ accounts, manual, balances, txs, accountType, label, 
       const h = m.valued.history || [];
       return (h.filter((x) => x.d <= day).at(-1) || h[0])?.value ?? m.estBalance;
     }
+    if (autoVehicle(m)) return vehicleValue(m, day < today ? day : today);
     if (!isDebtKind(m.kind)) return +m.balance || 0;
     if (day >= today) return m.estBalance;
     // Add back payments made after that day (rough: ignores interest).

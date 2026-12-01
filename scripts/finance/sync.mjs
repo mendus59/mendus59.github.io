@@ -114,15 +114,20 @@ const saveStatus = () => writeJson("private/fin_status", status);
 // ---------- tasks ----------
 
 async function link() {
-  const body = {
-    client_name: "Pat's dashboard",
-    user: { client_user_id: "owner" },
-    products: ["transactions"],
-    optional_products: ["liabilities", "investments"],
-    transactions: { days_requested: HISTORY_DAYS },
-    country_codes: ["US"],
-    language: "en",
-  };
+  // mode "investments": brokerages and crypto exchanges (e.g. Coinbase) that offer holdings but no bank transactions.
+  const { mode } = await readFields("private/plaid_link");
+  const body =
+    mode === "investments"
+      ? { client_name: "Pat's dashboard", user: { client_user_id: "owner" }, products: ["investments"], country_codes: ["US"], language: "en" }
+      : {
+          client_name: "Pat's dashboard",
+          user: { client_user_id: "owner" },
+          products: ["transactions"],
+          optional_products: ["liabilities", "investments"],
+          transactions: { days_requested: HISTORY_DAYS },
+          country_codes: ["US"],
+          language: "en",
+        };
   if (env.PLAID_REDIRECT_URI) body.redirect_uri = env.PLAID_REDIRECT_URI;
   const { link_token, expiration } = await plaid("/link/token/create", body);
   await writeFields("private/plaid_link", { linkToken: link_token, expiration, state: "ready" });
@@ -222,7 +227,7 @@ async function sync() {
       st.transactionsAt = new Date().toISOString();
     } catch (e) {
       // Investment-only or retirement logins don't offer transactions; that's fine.
-      if (!["PRODUCTS_NOT_SUPPORTED", "NO_ACCOUNTS", "PRODUCT_NOT_ENABLED"].includes(e.code)) {
+      if (!["PRODUCTS_NOT_SUPPORTED", "NO_ACCOUNTS", "PRODUCT_NOT_ENABLED", "INVALID_PRODUCT", "ADDITIONAL_CONSENT_REQUIRED"].includes(e.code)) {
         st.ok = false;
         st.errors.push(`transactions: ${e.code}`);
       }
