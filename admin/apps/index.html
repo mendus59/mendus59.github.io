@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <base href="../../">
+  <title>Apps</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="admin/admin.css">
+  <link rel="stylesheet" href="admin/apps/apps.css">
+  <script type="module" src="admin/apps/apps.js"></script>
+</head>
+<body>
+  <header class="site-header admin-header">
+    <div class="wrap">
+      <h1>Apps</h1>
+      <p class="tagline">Status and usage of every app on the projects page. <a href="admin/">Back to admin</a></p>
+      <nav id="tabs" class="admin-tabs" aria-label="Apps sections" hidden>
+        <a href="admin/apps/#overview" data-view="overview">Overview</a>
+        <a href="admin/apps/#settings" data-view="settings">Settings</a>
+        <button id="signout" class="btn btn-sm" type="button">Sign out</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap ap">
+    <section id="gate" class="panel" hidden>
+      <p id="gate-loading" class="muted">Loading…</p>
+      <div id="gate-signin" hidden>
+        <h2>Sign in</h2>
+        <p>Only Pat's Google account can open this page.</p>
+        <div class="btn-row"><button id="google-signin" class="btn btn-primary" type="button">Sign in with Google</button></div>
+      </div>
+      <div id="gate-denied" hidden>
+        <h2>This account can't open this page</h2>
+        <p>Signed in as <strong id="gate-email"></strong>.</p>
+        <div class="btn-row"><button id="gate-signout" class="btn" type="button">Use another account</button></div>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="overview" class="ap-grid" hidden></section>
+    <section id="detail" class="ap-grid" hidden></section>
+    <section id="settings" class="ap-grid" hidden></section>
+  </main>
+</body>
+</html>
