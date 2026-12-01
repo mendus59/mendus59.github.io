@@ -4,7 +4,7 @@
 import { DEFAULT_CONFIG, withDefaults, accountType, roleOf, ROLE_NAMES, BALANCE_KINDS } from "./model.js";
 const money0 = (v) => "$" + Math.round(+v || 0).toLocaleString("en-US");
 const money2 = (v) => (v < 0 ? "−$" : "$") + Math.abs(+v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-import { MANUAL_KINDS, isDebtKind } from "./networth.js";
+import { MANUAL_KINDS, isDebtKind, AVG_MILES } from "./networth.js";
 import { rulesToText, textToRules, parseAmazonOrders } from "./categorize.js";
 
 const esc = (s) =>
@@ -41,6 +41,7 @@ export function renderSettings(root, ctx) {
     <div class="btn-row">
       <button class="btn btn-primary" type="button" id="syncNow"${ctx.hasToken ? "" : " disabled"}>Sync now</button>
       <a class="btn" href="admin/finance/link.html">Link a bank</a>
+      <a class="btn" href="admin/finance/link.html?mode=investments">Link an investment or crypto account</a>
     </div>
     <p class="muted fin-sub" id="syncMsg" role="status">${
       ctx.hasToken ? "Syncs run every morning on their own. A sync takes about a minute." : 'Sync now needs your GitHub token from the <a href="admin/#projects">admin page</a>, with Actions: Read and write.'
@@ -298,9 +299,13 @@ export function renderSettings(root, ctx) {
             m.kind === "property"
               ? `<label>Address<small class="muted">Street, city, state and ZIP. Sent to RentCast to estimate the value.</small><input data-f="address" value="${esc(m.address || "")}" autocomplete="street-address"></label>
           <label class="check"><input data-f="autoValue" type="checkbox"${m.autoValue !== false ? " checked" : ""}> Estimate the value from the address</label>`
-              : ""
+              : m.kind === "vehicle"
+                ? `<label>Miles per year<small class="muted">Blank: ${AVG_MILES.toLocaleString()}, about average.</small><input data-f="milesPerYear" type="number" step="500" min="0" value="${esc(m.milesPerYear ?? "")}"></label>
+          <label>Value lost per year (%)<small class="muted">Blank: 15%, typical for a car a few years old.</small><input data-f="deprRate" type="number" step="0.5" min="0" max="60" value="${esc(m.deprRate ?? "")}"></label>
+          <label class="check"><input data-f="autoValue" type="checkbox"${m.autoValue !== false ? " checked" : ""}> Lower the value automatically over time</label>`
+                : ""
           }
-          <label>${debt ? "Balance owed" : m.kind === "property" ? "Value, if not estimated" : "Value"} ($)<input data-f="balance" type="number" step="0.01" min="0" value="${esc(m.balance ?? "")}"${m.kind === "property" ? "" : " required"}></label>
+          <label>${debt ? "Balance owed" : m.kind === "property" ? "Value, if not estimated" : m.kind === "vehicle" ? "Value on the date below ($)<small class=\"muted\">From Kelley Blue Book or Edmunds (private-party value).</small>" : "Value"}${m.kind === "vehicle" ? "" : " ($)"}<input data-f="balance" type="number" step="0.01" min="0" value="${esc(m.balance ?? "")}"${m.kind === "property" ? "" : " required"}></label>
           <label>as of<input data-f="asOf" type="date" value="${esc(m.asOf || today)}" required></label>
           ${
             debt
@@ -312,6 +317,10 @@ export function renderSettings(root, ctx) {
               : ""
           }
         </div>${
+          m.kind === "vehicle" && m.autoValue !== false && e && +m.balance > 0
+            ? `<p class="muted fin-sub">Estimated ${money0(e.estBalance)} today: ${esc(m.deprRate ?? 15)}% a year and ${(+(m.milesPerYear ?? AVG_MILES)).toLocaleString()} miles a year (each mile above or below ${AVG_MILES.toLocaleString()} a year moves it 10¢). Re-enter the value from Kelley Blue Book now and then to keep it close.</p>`
+            : ""
+        }${
           m.kind === "property" && m.address && m.autoValue !== false
             ? `<p class="muted fin-sub">${
                 e?.valued
@@ -350,11 +359,13 @@ export function renderSettings(root, ctx) {
       const m = manual[+fs.dataset.i];
       fs.querySelectorAll("[data-f]").forEach((el) => {
         const f = el.dataset.f;
-        const numeric = ["balance", "apr", "payment", "paymentsLeft", "dueDay"].includes(f);
+        const numeric = ["balance", "apr", "payment", "paymentsLeft", "dueDay", "milesPerYear", "deprRate"].includes(f);
         m[f] = el.type === "checkbox" ? el.checked : numeric ? (el.value === "" ? undefined : +el.value) : el.value.trim() || undefined;
       });
       if (!isDebtKind(m.kind)) for (const f of LOAN_FIELDS) m[f] = undefined;
-      if (m.kind !== "property") m.address = m.autoValue = undefined;
+      if (m.kind !== "property") m.address = undefined;
+      if (m.kind !== "property" && m.kind !== "vehicle") m.autoValue = undefined;
+      if (m.kind !== "vehicle") m.milesPerYear = m.deprRate = undefined;
     });
   };
   drawManual();
