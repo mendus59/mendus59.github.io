@@ -176,6 +176,9 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
      (`https://patmendus.com/admin/finance/link.html`).
    - Optional secret `RENTCAST_API_KEY` (free plan at [app.rentcast.io](https://app.rentcast.io/app/api)): estimates the value
      of a manual "House or property" account from its address, at most once a month per home.
+   - Optional secrets `COINBASE_API_KEY_NAME` and `COINBASE_API_PRIVATE_KEY`: a read-only (View) ECDSA API key from
+     [the Coinbase Developer Platform](https://portal.cdp.coinbase.com/access/api). The sync adds a Coinbase account
+     valued at spot prices, since Plaid can't read Coinbase holdings.
 4. Give the admin's GitHub token **Actions: Read and write** too, so the page can start the workflow.
 5. Open `/admin/finance/` → Settings → **Link a bank** for each institution, then set each account's role and save the rules.
 
