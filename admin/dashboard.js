@@ -345,12 +345,27 @@ const RENDER = {
             <span aria-hidden="true">${wxIcon(d.daily.weather_code[k])}</span>
             <span>${Math.round(d.daily.temperature_2m_max[k])}° <span class="muted">${Math.round(d.daily.temperature_2m_min[k])}°</span></span></li>`,
         );
+        // Next 24 hours from the current hour. Open-Meteo gives local times (timezone=auto) as "YYYY-MM-DDTHH:MM".
+        const H = d.hourly ?? { time: [] };
+        const nowHour = String(d.current.time ?? "").slice(0, 13);
+        const start = Math.max(0, H.time.findIndex((t) => t.slice(0, 13) >= nowHour));
+        const hours = H.time.slice(start, start + 24).map((t, k) => {
+          const i = start + k;
+          const hr = Number(t.slice(11, 13));
+          const label = k === 0 ? "Now" : `${hr % 12 || 12} ${hr < 12 ? "AM" : "PM"}`;
+          const rain = H.precipitation_probability?.[i];
+          return `<li${hr === 0 && k ? ' class="wx-midnight"' : ""}><span class="muted">${label}</span>
+            <span aria-hidden="true">${wxIcon(H.weather_code[i])}</span>
+            <span>${Math.round(H.temperature_2m[i])}°</span>
+            <span class="wx-rain">${rain >= 20 ? `${rain}%` : ""}</span></li>`;
+        });
         body.innerHTML = `
           <div class="wx-now">
             <span class="wx-icon" aria-hidden="true">${wxIcon(d.current.weather_code)}</span>
             <span class="wx-temp">${Math.round(d.current.temperature_2m)}°${unit}</span>
             <span class="muted">${esc(wxText(d.current.weather_code))}<br>${esc(w.place)}</span>
           </div>
+          ${hours.length ? `<ul class="wx-hours" aria-label="Hour by hour, next 24 hours">${hours.join("")}</ul>` : ""}
           <ul class="wx-days">${days.join("")}</ul>`;
       })
       .catch(() => (body.innerHTML = `<p class="muted">Weather isn't available right now.</p>`));
@@ -544,7 +559,7 @@ async function forecast(w) {
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.data;
   const res = await fetch(
     `https://api.open-meteo.com/v1/forecast?latitude=${w.lat}&longitude=${w.lon}&current=temperature_2m,weather_code` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=${w.units === "celsius" ? "celsius" : "fahrenheit"}&timezone=auto&forecast_days=5`,
+      `&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=${w.units === "celsius" ? "celsius" : "fahrenheit"}&timezone=auto&forecast_days=5`,
   );
   if (!res.ok) throw new Error("weather");
   const data = await res.json();
