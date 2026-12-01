@@ -9,7 +9,7 @@
 // Firestore is reached with a service account, which bypasses the security rules; "secret/plaid" has no rule at all,
 // so no browser (not even the owner's) can read the access tokens.
 
-import { createSign } from "node:crypto";
+import { createSign, createPrivateKey, sign as signRaw, randomBytes } from "node:crypto";
 
 const env = process.env;
 const TASK = env.TASK || "sync";
@@ -280,6 +280,8 @@ async function sync() {
     for (const a of oldAccounts) if (failed.has(a.itemId) && !accounts.some((x) => x.id === a.id)) accounts.push({ ...a, stale: true });
   }
 
+  await coinbase(accounts);
+
   const months = [...txByMonth.keys()].sort();
   log(`Saving ${months.length} months…`);
   for (const key of months) await writeJson(`private/fin_tx_${key}`, txByMonth.get(key).sort((a, b) => a.d.localeCompare(b.d)));
@@ -295,6 +297,66 @@ async function sync() {
   );
   for (const d of Object.keys(history).sort().slice(0, -1100)) delete history[d];
   await writeJson("private/fin_balances", history);
+}
+
+// ---------- Coinbase ----------
+// Plaid can't read Coinbase holdings, so with a read-only Coinbase API key (secrets COINBASE_API_KEY_NAME and
+// COINBASE_API_PRIVATE_KEY, an ECDSA key from the Coinbase Developer Platform) the sync adds one "Coinbase" account
+// valued in USD at Coinbase's spot prices. Logs never print balances.
+function coinbaseJwt(method, path) {
+  const name = env.COINBASE_API_KEY_NAME;
+  const key = createPrivateKey(env.COINBASE_API_PRIVATE_KEY.replace(/\\n/g, "\n"));
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const head = enc({ alg: "ES256", kid: name, nonce: randomBytes(16).toString("hex"), typ: "JWT" });
+  const body = enc({ sub: name, iss: "cdp", nbf: now, exp: now + 120, uri: `${method} api.coinbase.com${path}` });
+  const sig = signRaw("sha256", Buffer.from(`${head}.${body}`), { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
+  return `${head}.${body}.${sig}`;
+}
+
+async function coinbase(accounts) {
+  if (!env.COINBASE_API_KEY_NAME || !env.COINBASE_API_PRIVATE_KEY) return;
+  const st = { institution: "Coinbase", itemId: "coinbase", ok: true, errors: [] };
+  status.items.push(st);
+  try {
+    const path = "/api/v3/brokerage/accounts";
+    const held = new Map(); // currency -> amount
+    let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      const r = await fetch(`https://api.coinbase.com${path}?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, {
+        headers: { Authorization: `Bearer ${coinbaseJwt("GET", path)}` },
+      });
+      if (!r.ok) throw Object.assign(new Error("accounts"), { code: `HTTP_${r.status}` });
+      const d = await r.json();
+      for (const a of d.accounts || []) {
+        const amt = (+a.available_balance?.value || 0) + (+a.hold?.value || 0);
+        if (amt > 0) held.set(a.currency, (held.get(a.currency) || 0) + amt);
+      }
+      if (!d.has_next || !d.cursor) break;
+      cursor = d.cursor;
+    }
+    let total = 0;
+    const holdings = [];
+    for (const [cur, qty] of held) {
+      let price = ["USD", "USDC", "USDT", "PYUSD", "DAI"].includes(cur) ? 1 : 0;
+      if (!price) {
+        const r = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(cur)}-USD/spot`);
+        price = r.ok ? +(await r.json()).data?.amount || 0 : 0;
+      }
+      const usd = Math.round(qty * price * 100) / 100;
+      total += usd;
+      holdings.push({ c: cur, qty, usd });
+    }
+    total = Math.round(total * 100) / 100;
+    accounts.push({ id: "coinbase", itemId: "coinbase", institution: "Coinbase", name: "Crypto", type: "investment", subtype: "crypto exchange", available: null, current: total, invValue: total, holdings: holdings.sort((a, b) => b.usd - a.usd) });
+    log(`Coinbase: ${held.size} currenc${held.size === 1 ? "y" : "ies"}.`);
+  } catch (e) {
+    st.ok = false;
+    st.errors.push(`coinbase: ${e.code || e.name}`);
+    log(`Coinbase: ${e.code || e.name}`);
+    const old = ((await readJson("private/fin_accounts")) || []).find((a) => a.id === "coinbase");
+    if (old) accounts.push({ ...old, stale: true });
+  }
 }
 
 // ---------- home value ----------
