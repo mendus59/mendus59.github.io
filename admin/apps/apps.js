@@ -474,7 +474,7 @@ function wireSync() {
 
 async function startWorkflow() {
   const token = (await owner.readDoc("private", "github"))?.token;
-  if (!token) throw new Error("No GitHub token saved yet. Connect GitHub on the admin page's All projects tab first.");
+  if (!token) throw new Error("No GitHub token saved yet. Connect GitHub on the admin page's Projects tab first.");
   const res = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
     method: "POST",
     headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json" },
