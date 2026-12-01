@@ -90,7 +90,7 @@ export function categorize(list, cfg, amazon, overrides) {
     // Group the items by category, then split the charge in proportion to each group's share.
     const parts = new Map();
     for (const it of g.items) {
-      const r = ruleFor(cfg.amazonRules, it.t.toLowerCase());
+      const r = it.c ? { cat: it.c } : ruleFor(cfg.amazonRules, it.t.toLowerCase());
       const c = r ? catCode(r.cat) : cfg.amazonDefault ? catCode(cfg.amazonDefault) : "";
       if (!parts.has(c)) parts.set(c, { v: 0, titles: [] });
       parts.get(c).v += it.v;
@@ -173,23 +173,29 @@ export function parseAmazonOrders(text) {
   const flat = head.map((h) => h.replace(/[^a-z]/g, ""));
   const col = (...names) => flat.findIndex((h) => names.includes(h));
   const cId = col("orderid"),
-    cDate = col("orderdate"),
+    cDate = col("orderdate", "date"),
     cShip = col("shipdate", "shipmentdate"),
-    cTitle = col("productname", "title", "itemname"),
-    cTotal = col("totalowed", "itemtotal", "totalcharged", "transactionamount", "ourprice", "price"),
-    cStatus = col("orderstatus");
+    cTitle = col("productname", "title", "itemname", "description"),
+    cTotal = col("totalowed", "itemtotal", "totalcharged", "transactionamount", "ourprice", "price", "amount"),
+    cStatus = col("orderstatus"),
+    // A list you categorized yourself (Date, Description, Amount, Category, Order ID): its Category wins over the rules.
+    cCat = col("category"),
+    cType = col("type");
   if (cId < 0 || cDate < 0 || cTitle < 0 || cTotal < 0)
     throw new Error("This doesn't look like Amazon order history. Use Retail.OrderHistory.1.csv (Your Orders) or Digital Items.csv (Digital-Ordering).");
   const orders = new Map();
   for (const r of rows.slice(1)) {
     if (cStatus >= 0 && /cancel/i.test(r[cStatus] || "")) continue;
+    if (cType >= 0 && /refund|return/i.test(r[cType] || "")) continue;
     const id = (r[cId] || "").trim(),
       date = isoDate(r[cDate]);
     const v = num(r[cTotal]);
-    if (!id || !date || !v) continue;
+    if (!id || !date || v <= 0) continue;
     if (!orders.has(id)) orders.set(id, { id, date, items: [] });
     const ship = cShip >= 0 ? isoDate(r[cShip]) : "";
-    orders.get(id).items.push({ t: (r[cTitle] || "").trim().slice(0, 90), v: r2(v), ...(ship && ship !== date ? { ship } : {}) });
+    const cat = cCat >= 0 ? (r[cCat] || "").trim() : "";
+    const title = (r[cTitle] || "").trim().replace(/^amazon( digital)?:\s*/i, "");
+    orders.get(id).items.push({ t: title.slice(0, 90), v: r2(v), ...(ship && ship !== date ? { ship } : {}), ...(cat ? { c: cat.slice(0, 40) } : {}) });
   }
   return [...orders.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
