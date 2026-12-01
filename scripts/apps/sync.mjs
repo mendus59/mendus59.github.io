@@ -274,7 +274,7 @@ async function firebaseUsers(projectId) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const e = new Error(`HTTP ${res.status} ${String(body?.error?.message || "").slice(0, 160)}`);
-      e.code = res.status === 403 ? "no-access" : res.status === 404 ? "not-found" : body?.error?.message?.split(" ")[0] || `HTTP ${res.status}`;
+      e.code = res.status === 403 || /INSUFFICIENT_PERMISSION|PERMISSION_DENIED/.test(body?.error?.message || "") ? "no-access" : res.status === 404 ? "not-found" : body?.error?.message?.split(" ")[0] || `HTTP ${res.status}`;
       throw e;
     }
     const data = await res.json();
