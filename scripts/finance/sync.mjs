@@ -261,7 +261,45 @@ async function sync() {
       for (const h of inv.holdings || []) value.set(h.account_id, (value.get(h.account_id) || 0) + (h.institution_value || 0));
       for (const b of inv.accounts || []) if (!value.has(b.account_id) && b.balances?.current != null) value.set(b.account_id, b.balances.current);
       for (const a of accounts) if (a.itemId === item.itemId && value.has(a.id)) a.invValue = Math.round(value.get(a.id) * 100) / 100;
+      // What each account holds, by security type, plus its largest holdings (for the investment breakdown).
+      const sec = new Map((inv.securities || []).map((x) => [x.security_id, x]));
+      for (const a of accounts.filter((x) => x.itemId === item.itemId)) {
+        const hs = (inv.holdings || []).filter((h) => h.account_id === a.id && h.institution_value);
+        if (!hs.length) continue;
+        const mix = {};
+        for (const h of hs) {
+          const t = sec.get(h.security_id)?.is_cash_equivalent ? "cash" : sec.get(h.security_id)?.type || "other";
+          mix[t] = Math.round(((mix[t] || 0) + h.institution_value) * 100) / 100;
+        }
+        a.mix = mix;
+        a.top = hs
+          .sort((x, y) => y.institution_value - x.institution_value)
+          .slice(0, 8)
+          .map((h) => {
+            const x = sec.get(h.security_id) || {};
+            return { s: x.ticker_symbol || (x.name || "Holding").slice(0, 40), name: (x.name || "").slice(0, 60), t: x.is_cash_equivalent ? "cash" : x.type || "other", v: Math.round(h.institution_value * 100) / 100 };
+          });
+      }
       log(`  investments: ${value.size} account${value.size === 1 ? "" : "s"}`);
+      // Fees charged inside investment accounts over the last year.
+      try {
+        const fees = new Map();
+        for (let offset = 0; offset < 5000; ) {
+          const r = await plaid("/investments/transactions/get", {
+            access_token: item.accessToken,
+            start_date: isoDay(new Date(Date.now() - 365 * 864e5)),
+            end_date: isoDay(new Date()),
+            options: { count: 500, offset },
+          });
+          for (const t of r.investment_transactions || []) if (t.type === "fee") fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.amount || 0) + Math.abs(t.fees || 0));
+          else if (t.fees) fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.fees));
+          offset += (r.investment_transactions || []).length;
+          if (offset >= r.total_investment_transactions || !(r.investment_transactions || []).length) break;
+        }
+        for (const a of accounts) if (a.itemId === item.itemId && a.mix) a.fees12 = Math.round((fees.get(a.id) || 0) * 100) / 100;
+      } catch (e) {
+        log(`  investment fees: ${e.code}`);
+      }
     } catch (e) {
       log(`  investments: ${e.code}`);
     }
@@ -318,6 +356,7 @@ function coinbaseJwt(method, path) {
   return `${head}.${body}.${sig}`;
 }
 
+const STABLE = ["USD", "USDC", "USDT", "PYUSD", "DAI"];
 async function coinbase(accounts) {
   if (!env.COINBASE_API_KEY_NAME || !env.COINBASE_API_PRIVATE_KEY) return;
   const st = { institution: "Coinbase", itemId: "coinbase", ok: true, errors: [] };
@@ -342,7 +381,7 @@ async function coinbase(accounts) {
     let total = 0;
     const holdings = [];
     for (const [cur, qty] of held) {
-      let price = ["USD", "USDC", "USDT", "PYUSD", "DAI"].includes(cur) ? 1 : 0;
+      let price = STABLE.includes(cur) ? 1 : 0;
       if (!price) {
         const r = await fetch(`https://api.coinbase.com/v2/prices/${encodeURIComponent(cur)}-USD/spot`);
         price = r.ok ? +(await r.json()).data?.amount || 0 : 0;
@@ -352,7 +391,11 @@ async function coinbase(accounts) {
       holdings.push({ c: cur, qty, usd });
     }
     total = Math.round(total * 100) / 100;
-    accounts.push({ id: "coinbase", itemId: "coinbase", institution: "Coinbase", name: "Crypto", type: "investment", subtype: "crypto exchange", available: null, current: total, invValue: total, holdings: holdings.sort((a, b) => b.usd - a.usd) });
+    accounts.push({ id: "coinbase", itemId: "coinbase", institution: "Coinbase", name: "Crypto", type: "investment", subtype: "crypto exchange", available: null, current: total, invValue: total, holdings: holdings.sort((a, b) => b.usd - a.usd), mix: holdings.reduce((m, h) => {
+      const t = STABLE.includes(h.c) ? "cash" : "cryptocurrency";
+      m[t] = Math.round(((m[t] || 0) + h.usd) * 100) / 100;
+      return m;
+    }, {}), top: holdings.slice(0, 8).map((h) => ({ s: h.c, name: h.c, t: STABLE.includes(h.c) ? "cash" : "cryptocurrency", v: h.usd })) });
     log(`Coinbase: ${held.size} currenc${held.size === 1 ? "y" : "ies"}.`);
   } catch (e) {
     st.ok = false;

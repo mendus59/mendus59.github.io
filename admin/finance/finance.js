@@ -27,6 +27,7 @@ import * as owner from "../owner.js";
 import { renderSpending, renderAccounts, tipAttrs } from "./widgets.js";
 import { renderNetWorth } from "./networth.js";
 import { buildSnapshot, withDefaults } from "./model.js";
+import { renderWeek, renderPlan, renderTaxes, appendInvestments, appendSubAudit } from "./plan.js";
 import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 
@@ -468,11 +469,16 @@ function drawUnusual(s) {
 const fmtDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 async function saveSeen(seen) {
-  const o = { ...(state.live.overrides || {}), tx: { ...(state.live.overrides?.tx || {}) }, seen };
+  await saveOverrides({ seen });
+  if (state.snap) render();
+}
+
+// Merge into private/fin_tx_overrides (per-charge fixes, dismissed alerts, charges marked "not for work").
+async function saveOverrides(patch) {
+  const o = { ...(state.live.overrides || {}), tx: { ...(state.live.overrides?.tx || {}) }, ...patch };
   await owner.writeDoc("private", "fin_tx_overrides", { json: JSON.stringify(o) });
   state.live.overrides = o;
   rebuild();
-  if (state.snap) render();
 }
 
 async function saveAmazon(fresh) {
@@ -500,7 +506,7 @@ async function saveSnapshot(text) {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "spending", "accounts", "networth", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "networth", "week", "plan", "taxes", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -510,7 +516,7 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#week": "week", "#plan": "plan", "#taxes": "taxes" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
     $("manual").open = !state.live && !state.raw;
@@ -567,6 +573,26 @@ function renderTab(view) {
     prefs = { ...prefs, ...p };
     draw();
   };
+  // Saves from the Plan and Taxes tabs (only with live data), then redraws.
+  const tabActions = state.live
+    ? {
+        saveCfg: async (patch) => {
+          await saveConfig({ ...state.cfg, ...patch });
+          draw();
+        },
+        toggleBiz: async (id, off) => {
+          const notBiz = { ...(state.live.overrides?.notBiz || {}) };
+          if (off) notBiz[id] = 1;
+          else delete notBiz[id];
+          await saveOverrides({ notBiz });
+          draw();
+        },
+        keep: async (key) => {
+          await saveOverrides({ seen: { ...(state.live.overrides?.seen || {}), [`sub:${key}`]: 1 } });
+          draw();
+        },
+      }
+    : {};
   const draw = () => {
     const root = $(view);
     if (!state.snap) {
@@ -600,8 +626,14 @@ function renderTab(view) {
               },
             }
           : {},
-      );
-    else if (view === "networth") renderNetWorth(root, state.snap, tipAttrs);
+      ),
+        appendSubAudit(root, state.snap, tabActions);
+    else if (view === "networth") {
+      renderNetWorth(root, state.snap, tipAttrs);
+      appendInvestments(root, state.snap, prefs, setPrefs, tipAttrs);
+    } else if (view === "week") renderWeek(root, state.snap, prefs, setPrefs, tipAttrs);
+    else if (view === "plan") renderPlan(root, state.snap, withDefaults(state.cfg), prefs, setPrefs, tabActions, tipAttrs);
+    else if (view === "taxes") renderTaxes(root, state.snap, withDefaults(state.cfg), prefs, setPrefs, tabActions, tipAttrs);
     else renderAccounts(root, state.snap, prefs, setPrefs);
   };
   draw();
@@ -660,6 +692,7 @@ async function boot() {
       lastW = window.innerWidth;
       if (state.user && !$("spending").hidden) renderTab("spending");
       if (state.user && !$("networth").hidden) renderTab("networth");
+      if (state.user && !$("plan").hidden) renderTab("plan");
     }, 200);
   });
 

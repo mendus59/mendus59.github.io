@@ -5,6 +5,7 @@
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
 import { categorize, EXCLUDED } from "./categorize.js";
 import { unusualCharges, balanceSwings } from "./outliers.js";
+import { insights } from "./insights.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -159,7 +160,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       if (mine) {
         used.add(mine.id);
         moved.add(mine.id).add(t.id);
-        youToJoint.push({ amt: -t.amt, d: t.d });
+        youToJoint.push({ amt: -t.amt, d: t.d, from: mine.a, to: t.a, ids: [t.id, mine.id] });
         how.set(t.id, `From you (matched ${accountLabel(acct.get(mine.a), cfg)})`);
         continue;
       }
@@ -168,7 +169,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
         if (hers) used.add(hers.id);
         moved.add(t.id);
         fromPartner.add(t.id);
-        partnerIn.push({ amt: -t.amt, d: t.d });
+        partnerIn.push({ amt: -t.amt, d: t.d, to: t.a, ids: [t.id] });
         how.set(t.id, hers ? `From ${cfg.names.partner} (matched ${accountLabel(acct.get(hers.a), cfg)})` : `From ${cfg.names.partner} (text match)`);
       }
     } else {
@@ -205,7 +206,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     for (const t of txs)
       if (role(t.a) === "personal" && t.amt > 0 && !moved.has(t.id) && matches(t, cfg.jointMatch)) {
         moved.add(t.id);
-        youToJoint.push({ amt: t.amt, d: t.d });
+        youToJoint.push({ amt: t.amt, d: t.d, from: t.a, ids: [t.id] });
       }
 
   // ---- income on your accounts ----
@@ -216,11 +217,11 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     if (role(t.a) !== "personal" || !isBank(t.a) || t.amt >= 0 || moved.has(t.id)) continue;
     const amt = -t.amt;
     const isPay = cfg.employerMatch ? matches(t, cfg.employerMatch) : t.c2 === "INCOME_WAGES";
-    if (isPay) pay.push({ amt, d: t.d, id: t.id });
+    if (isPay) pay.push({ amt, d: t.d, id: t.id, a: t.a });
     else if (matches(t, cfg.contractMatch)) {
       const cents = Math.round(amt * 100),
         rc = Math.round(rate * 100);
-      if (!cfg.contractMultiple || cents % rc === 0) contract.push({ amt, d: t.d, id: t.id });
+      if (!cfg.contractMultiple || cents % rc === 0) contract.push({ amt, d: t.d, id: t.id, a: t.a });
       else if (amt >= cfg.minOther) other.push({ amt, d: t.d, id: t.id });
     } else if (t.c1 === "INCOME" && amt >= cfg.minOther) other.push({ amt, d: t.d, id: t.id });
     else continue;
@@ -485,7 +486,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     else next = new Date(new Date(`${last.d}T12:00:00`).getTime() + step * 864e5).toISOString().slice(0, 10);
     if (daysBetween(next, today) > (freq === "quarterly" ? 120 : 45)) continue; // stopped
     const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(last.c1) || /INSURANCE/.test(last.c2 || "");
-    recurring.push({ name: k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal" });
+    recurring.push({ name: k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal", key: k, a: last.a, src: last.src || last.id, hist: list.map((t) => ({ d: t.d, amt: r2(t.amt), id: t.src || t.id })) });
   }
 
   // ---- Accounts tab ----
@@ -526,6 +527,13 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     label: (a) => accountLabel(a, cfg),
     today,
   });
+
+  // ---- weekly summary, cash forecast, subscription audit, taxes, investments ----
+  const extra = insights({
+    cfg, today, txs, raw, role, acct, isBank, typeOf, bankBalance, label: (a) => accountLabel(a, cfg), pretty,
+    spend: sSpendClean, pay, contract, other, youToJoint, partnerIn, paycheck, lastPay, recurring, unusual, moved, notSpending, manualAccounts,
+  });
+  alerts.push(...extra.alerts);
 
   // ---- Settings check: recent money into (and transfers out of) joint bank accounts, and how each was counted ----
   const since90 = cfg.checkSince === "ledger" ? `${firstKey}-01` : new Date(now.getTime() - 90 * 864e5).toISOString().slice(0, 10);
@@ -605,6 +613,12 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     jointDeposits,
     manualAccounts,
     netWorth: nw,
+    weekly: extra.weekly,
+    forecast: extra.forecast,
+    subAudit: extra.subAudit,
+    taxes: extra.taxes,
+    invest: extra.investments,
+    goalsBase: extra.goalsBase,
   };
 }
 
