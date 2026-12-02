@@ -10,6 +10,7 @@ import * as owner from "../owner.js";
 import * as gm from "./api.js";
 import { scanSenders, unsubscribe } from "./senders.js";
 import { scanReceipts } from "./receipts.js";
+import { KEEP_RECEIPTS } from "./parse.js";
 import { FIREBASE_CONFIG } from "../../assets/firebase-config.js";
 
 const $ = (id) => document.getElementById(id);
@@ -174,7 +175,7 @@ function drawUnsub() {
                   ? `<a class="gm-pill unOpen" href="${safeHttps(s.unsub.https)}" target="_blank" rel="noopener noreferrer" title="Their unsubscribe page; opening it marks this sender done">opens their page ↗</a>`
                   : `<span class="gm-pill">${HOW[s.how]}</span>`
               }${s.failed ? ' <span class="gm-pill warn">didn\'t work</span>' : ""}</td>
-              <td class="gm-acts"><button class="btn btn-sm unKeep" type="button">${keep.has(s.email) ? "Unkeep" : "Keep"}</button><button class="btn btn-sm unArch" type="button" title="Archive every email from them that's in your inbox">${s.archived ? "Archived" : s.inbox ? `Archive ${s.inbox}` : "Archive"}</button><button class="btn btn-sm unTrash" type="button" title="Move every email from them to Trash (not starred or important)">${s.trashed ? "Trashed" : "Trash"}</button></td>
+              <td class="gm-acts"><button class="btn btn-sm unKeep" type="button">${keep.has(s.email) ? "Unkeep" : "Keep"}</button><button class="btn btn-sm unArch" type="button" title="Archive every email from them that's in your inbox">${s.archived ? "Archived" : s.inbox ? `Archive ${s.inbox}` : "Archive"}</button><button class="btn btn-sm unTrash" type="button" title="Move every email from them to Trash (not receipts, starred or important)">${s.trashed ? "Trashed" : "Trash"}</button></td>
             </tr>`,
               )
               .join("")}</tbody></table></div>
@@ -310,7 +311,7 @@ async function archiveFrom(s) {
   return ids.length;
 }
 async function trashFrom(s) {
-  const ids = await gm.listIds(`from:${s.email} -in:trash -is:starred -is:important`, 5000);
+  const ids = await gm.listIds(`from:${s.email} -in:trash -is:starred -is:important ${KEEP_RECEIPTS}`, 5000);
   if (ids.length) await gm.trash(ids);
   s.inbox = 0;
   s.trashed = true;
@@ -474,7 +475,7 @@ function drawCleanup() {
   root.innerHTML = `
     <div class="panel">
       <h2 class="gm-h">Old clutter</h2>
-      <p class="muted gm-sub">Archive or trash old emails by Gmail tab. Starred and important emails are always left alone. Trash keeps them for 30 days.</p>
+      <p class="muted gm-sub">Archive or trash old emails by Gmail tab. Receipts, starred and important emails are never trashed. Trash keeps the rest for 30 days.</p>
       <div class="gm-controls">
         ${Object.entries(CATS).map(([k, v]) => `<label class="gm-check"><input type="checkbox" name="clCat" value="${k}"${k === "promotions" || k === "social" ? " checked" : ""}> ${v}</label>`).join("")}
       </div>
@@ -514,7 +515,7 @@ function drawCleanup() {
       const cats = [...root.querySelectorAll('[name="clCat"]:checked')].map((x) => x.value);
       if (!cats.length) return setMsg("clMsg", "Pick at least one tab.", true);
       const act = $("clAct").value;
-      const q = `(${cats.map((k) => `category:${k}`).join(" OR ")}) older_than:${$("clAge").value}d -is:starred -is:important ${act === "archive" ? "in:inbox" : "-in:trash"}`;
+      const q = `(${cats.map((k) => `category:${k}`).join(" OR ")}) older_than:${$("clAge").value}d -is:starred -is:important ${act === "archive" ? "in:inbox" : `-in:trash ${KEEP_RECEIPTS}`}`;
       setMsg("clMsg", "Counting…");
       state.clutter = { act, ids: await gm.listIds(q, 10000, (n) => setMsg("clMsg", `Counting… ${n}`)) };
       drawCleanup();
@@ -534,7 +535,7 @@ function drawCleanup() {
   $("bgFind").onclick = () =>
     withGmail("bgMsg", async () => {
       setMsg("bgMsg", "Searching…");
-      const ids = await gm.listIds(`larger:${$("bgSize").value} -in:trash`, 300);
+      const ids = await gm.listIds(`larger:${$("bgSize").value} -in:trash ${KEEP_RECEIPTS}`, 300);
       const metas = (await gm.pool(ids, 8, gm.metadata)).filter(Boolean);
       state.big = metas
         .map((m) => ({ id: m.id, threadId: m.threadId, size: m.size, at: m.at, subject: m.h.subject || "(no subject)", from: (m.h.from || "").replace(/<.*>/, "").replace(/"/g, "").trim() || m.h.from }))

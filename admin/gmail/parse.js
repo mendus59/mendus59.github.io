@@ -11,6 +11,10 @@ export function parseFrom(from) {
   return { email, name, domain: email.split("@")[1] || "" };
 }
 
+// Added to every Trash search on the Gmail page so receipts are never trashed (they're kept for reconciling statements).
+export const KEEP_RECEIPTS =
+  '-label:^smartlabel_receipt -subject:(receipt OR "order confirmation" OR "your order" OR "order #" OR invoice OR "payment received" OR "thanks for your purchase" OR "thank you for your purchase" OR "purchase confirmation" OR "you paid" OR "payment confirmation" OR statement)';
+
 export const RECEIPT_QUERY =
   '(label:^smartlabel_receipt OR subject:(receipt OR "order confirmation" OR "your order" OR "order #" OR invoice OR "payment received" OR "thanks for your purchase" OR "thank you for your purchase" OR "purchase confirmation" OR "you paid" OR "payment confirmation")) -in:sent -in:chats -in:drafts -in:spam';
 
