@@ -336,12 +336,15 @@ async function goatcounterVisits(days) {
   return out;
 }
 
-// The GoatCounter path prefix for a live URL: "/Journeys/" on patmendus.com, "hownormalisthis.com/" elsewhere.
+// The GoatCounter path for a live URL. GoatCounter drops the trailing slash, so patmendus.com/Journeys/ is counted
+// as "/Journeys" (and its pages as "/Journeys/…"); apps on their own domain send their host as the path
+// ("/hownormalisthis.com"). Compared lowercased.
 const visitPrefix = (url) => {
   try {
     const u = new URL(url);
-    const p = u.pathname.endsWith("/") ? u.pathname : u.pathname.replace(/[^/]*$/, "");
-    return (u.host === "patmendus.com" ? "" : u.host) + p.toLowerCase();
+    let p = u.pathname.endsWith("/") ? u.pathname : u.pathname.replace(/[^/]*$/, "");
+    if (u.host !== "patmendus.com") p = "/" + u.host + p;
+    return (p.replace(/\/+$/, "") || "/").toLowerCase();
   } catch {
     return null;
   }
@@ -381,13 +384,27 @@ async function main() {
     errors: [],
   };
 
+  // GoatCounter now and then answers with an error; try a few times before giving up for the day.
   let visits = null;
-  try {
-    visits = await goatcounterVisits(35);
-    status.visitsSetUp = !!visits;
-  } catch (e) {
-    status.visitsError = e.status === 401 || e.status === 403 ? "key-denied" : e.message;
-    log(`GoatCounter: ${e.message}`);
+  let visitsFailed = false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      visits = await goatcounterVisits(35);
+      status.visitsSetUp = !!visits;
+      delete status.visitsError;
+      break;
+    } catch (e) {
+      status.visitsError = e.status === 401 || e.status === 403 ? "key-denied" : e.message;
+      log(`GoatCounter (try ${attempt}): ${e.message}`);
+      if (status.visitsError === "key-denied") break;
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
+    }
+  }
+  // A temporary GoatCounter error isn't "not set up": keep the last good numbers and say they're from that sync.
+  if (!visits && status.visitsError && status.visitsError !== "key-denied" && env.GOATCOUNTER_API_KEY) {
+    status.visitsSetUp = true;
+    status.visitsStale = prev.visitsStale || prev.syncedAt || null;
+    visitsFailed = true;
   }
   const claimed = new Set();
   const visitsFor = (prefix) => {
@@ -395,7 +412,7 @@ async function main() {
     const daily = {};
     for (const [path, days] of Object.entries(visits)) {
       const p = path.toLowerCase();
-      if (prefix === "/" || !p.startsWith(prefix)) continue;
+      if (prefix === "/" || (p !== prefix && !p.startsWith(prefix + "/"))) continue;
       claimed.add(path);
       for (const [d, n] of Object.entries(days)) daily[d] = (daily[d] || 0) + n;
     }
@@ -419,7 +436,7 @@ async function main() {
     }
     if (live) {
       app.site = await siteFor(live);
-      app.visits = visitsFor(visitPrefix(live));
+      app.visits = visitsFailed ? prevBySlug[card.slug]?.visits || null : visitsFor(visitPrefix(live));
     }
 
     const override = fbOverride[card.slug];
@@ -460,7 +477,7 @@ async function main() {
     const sumSince = (n) => Object.entries(daily).filter(([d]) => d >= day(daysAgo(n - 1))).reduce((s, [, v]) => s + v, 0);
     status.siteVisits = { daily, visits7: sumSince(7), visits30: sumSince(30) };
     for (const [d, n] of Object.entries(daily)) put(d, "_site", { gv: n });
-  }
+  } else if (visitsFailed && prev.siteVisits) status.siteVisits = prev.siteVisits;
 
   for (const a of status.apps) {
     const t = a.github?.traffic;
