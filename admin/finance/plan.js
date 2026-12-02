@@ -349,11 +349,14 @@ export function taxEstimate(y, pct, rate, ho = {}) {
   home.regular = regular;
   home.simplified = simplified;
   home.capped = Math.max(regular, simplified) > cap;
+  home.full = r2(Math.max(regular, simplified));
   const deductible = r2(others + homeDed);
+  // Everything that could be written off if the contract income were large enough to use it all.
+  const possible = r2(others + home.full);
   const net = Math.max(0, y.contract - deductible);
   const se = r2(net * 0.9235 * 0.153);
   const income = r2(Math.max(0, net - se / 2) * (rate / 100));
-  return { groups, deductible, net: r2(net), se, income, total: r2(se + income), saved: r2(Math.min(deductible, y.contract) * (0.9235 * 0.153 + rate / 100)) };
+  return { groups, deductible, possible, net: r2(net), se, income, total: r2(se + income), saved: r2(Math.min(deductible, y.contract) * (0.9235 * 0.153 + rate / 100)) };
 }
 
 export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
@@ -382,7 +385,7 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
       <label class="viz-inline">Year <select id="taxYear">${years.map((k) => `<option${k === yk ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label></div>
     <div class="fin-tiles">
       ${tile(money0(y.contract), y.contractFrom ? "contract income (from your 1099-NECs)" : `contract income (${y.contractCount} check${y.contractCount === 1 ? "" : "s"})`)}
-      ${tile(money0(est.deductible), "possible write-offs, after business-use share")}
+      ${tile(money0(est.possible), est.possible > est.deductible ? `possible write-offs · ${money0(est.deductible)} usable against this year's contract income` : "possible write-offs, after business-use share")}
       ${tile(money0(est.total), `estimated tax on contract income · ${money0(est.se)} self-employment + ${money0(est.income)} income tax`, "amb")}
       ${tile(money0(paid), `tax payments found${y.taxPaid.length ? "" : " (none matched IRS / Treasury)"}`)}
     </div>
@@ -397,12 +400,12 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
     <div class="fin-scroll"><table class="viz-tbl"><tr><th>Kind</th><th></th><th>Spent</th><th>Work share (%)</th><th>Deductible</th></tr>${est.groups
       .map(
         (g) =>
-          `<tr><td>${esc(g.name)}<small class="muted tx-sub">${g.list.length} charge${g.list.length === 1 ? "" : "s"}</small></td><td class="viz-barcell">${bar(g.spent, maxG, "s1", tip(money(g.spent), g.name))}</td><td>${money0(g.spent)}</td><td>${g.home ? `<a href="admin/finance/#taxes" class="muted" data-jump="homeOffice">${g.share ? `${g.share}% of home` : "set up below"}</a>` : `<input class="tax-pct" data-k="${g.key}" type="number" min="0" max="100" step="5" value="${esc(g.share)}" aria-label="Work share for ${esc(g.name)}">`}</td><td>${money0(g.deductible)}</td></tr>`,
+          `<tr><td>${esc(g.name)}<small class="muted tx-sub">${g.list.length} charge${g.list.length === 1 ? "" : "s"}</small></td><td class="viz-barcell">${bar(g.spent, maxG, "s1", tip(money(g.spent), g.name))}</td><td>${money0(g.spent)}</td><td>${g.home ? `<a href="admin/finance/#taxes" class="muted" data-jump="homeOffice">${g.share ? `${g.share}% of home` : "set up below"}</a>` : `<input class="tax-pct" data-k="${g.key}" type="number" min="0" max="100" step="5" value="${esc(g.share)}" aria-label="Work share for ${esc(g.name)}">`}</td><td>${g.home && g.capped ? `${money0(g.full)}<small class="muted tx-sub">${money0(g.deductible)} usable</small>` : money0(g.deductible)}</td></tr>`,
       )
-      .join("")}<tr class="sec"><td colspan="4">Total</td><td>${money0(est.deductible)}</td></tr></table></div>
+      .join("")}<tr class="sec"><td colspan="4">Total possible</td><td>${money0(est.possible)}</td></tr>${est.possible > est.deductible ? `<tr><td colspan="4">Usable against ${money0(y.contract)} contract income</td><td>${money0(est.deductible)}</td></tr>` : ""}</table></div>
     ${
-      est.deductible > y.contract
-        ? `<p class="fin-note amb">These are more than your contract income; a loss can offset other income only in some cases.</p>`
+      est.possible > y.contract
+        ? `<p class="fin-note amb">These add up to more than your contract income (${money0(y.contract)}). The home office part can only bring the profit down to zero; the other write-offs can create a loss, which can offset other income only in some cases. With ${money0(Math.max(0, est.possible - y.contract))} more contract income you'd use them all.</p>`
         : est.deductible
           ? `<p class="fin-note">At your bracket these could lower your tax by about ${money0(est.saved)}.</p>`
           : ""
