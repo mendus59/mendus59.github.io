@@ -42,3 +42,29 @@ export const writeDoc = (col, id, data) =>
   fb.fs.setDoc(ref(col, id), { ...data, updatedAt: fb.fs.serverTimestamp() });
 
 export const deleteDoc = (col, id) => fb.fs.deleteDoc(ref(col, id));
+
+// A short-lived Google OAuth access token for one extra scope (for example Gmail), asked for in a popup on top of the
+// existing sign-in. Nothing is saved to Firestore: the token lives in this tab's sessionStorage until it expires (~1 hour).
+export async function googleAccessToken(scope, key) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (saved && saved.exp > Date.now() + 60000) return saved.token;
+  } catch {}
+  const { authApi, auth } = fb;
+  const provider = new authApi.GoogleAuthProvider();
+  provider.addScope(scope);
+  provider.setCustomParameters({ login_hint: auth.currentUser?.email || "" });
+  const res = await authApi.reauthenticateWithPopup(auth.currentUser, provider);
+  const token = authApi.GoogleAuthProvider.credentialFromResult(res)?.accessToken;
+  if (!token) throw new Error("Google didn't return an access token.");
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ token, exp: Date.now() + 55 * 60000 }));
+  } catch {}
+  return token;
+}
+
+export function forgetAccessToken(key) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {}
+}

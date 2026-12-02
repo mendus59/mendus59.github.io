@@ -385,13 +385,14 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, balances, property, amazon, overrides, ...txs] = await Promise.all([
+    const [accounts, debts, balances, property, amazon, overrides, receipts, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
       readJsonDoc("fin_balances"),
       readJsonDoc("fin_property"),
       readJsonDoc("fin_amazon"),
       readJsonDoc("fin_tx_overrides"),
+      readJsonDoc("fin_receipts"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
     state.live = {
@@ -400,6 +401,7 @@ async function loadData() {
       balances: balances || {},
       property: property || {},
       amazon: amazon || null,
+      receipts: receipts || null,
       overrides: overrides || { tx: {} },
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
       syncedAt: index.syncedAt,
@@ -540,7 +542,7 @@ function drawSettings() {
     hasToken: state.hasToken,
     months: Object.keys(state.live?.months || {}).sort(),
     jointDeposits: state.snap?.jointDeposits || [],
-    amazon: { ...(state.snap?.spending?.amazon || {}), importedAt: state.live?.amazon?.importedAt, range: state.live?.amazon?.orders?.length ? [state.live.amazon.orders[0].date, state.live.amazon.orders.at(-1).date] : null },
+    amazon: { ...(state.snap?.spending?.amazon || {}), importedAt: state.live?.amazon?.importedAt, range: state.live?.amazon?.orders?.length ? [state.live.amazon.orders[0].date, state.live.amazon.orders.at(-1).date] : null, receiptsAt: state.live?.receipts?.scannedAt },
     saveAmazon: async (orders) => {
       await saveAmazon(orders);
       drawSettings();

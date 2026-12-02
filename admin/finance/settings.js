@@ -139,7 +139,7 @@ export function renderSettings(root, ctx) {
     <label>Category rules<small class="muted">Example: Subscriptions: prime video channels, netflix</small><textarea name="catRules" rows="4">${esc(rulesToText(cfg.catRules))}</textarea></label>
     <h3>Amazon</h3>
     <p class="muted fin-sub">Plaid only sees "Amazon" and a total. Upload your order history and each Amazon charge is matched to its shipment by amount and date, then split by the item rules below. Repeating items, like channel subscriptions or Subscribe &amp; Save, then show up under Subscriptions.</p>
-    <label>Item rules<small class="muted">Example: Household: detergent, air filter</small><textarea name="amazonRules" rows="4">${esc(rulesToText(cfg.amazonRules))}</textarea></label>
+    <label>Item rules<small class="muted">For Amazon items and email-receipt items. Example: Household: detergent, air filter</small><textarea name="amazonRules" rows="4">${esc(rulesToText(cfg.amazonRules))}</textarea></label>
     <label>Category for other Amazon items<small class="muted">Blank keeps Plaid's (usually General merchandise).</small><input name="amazonDefault" value="${esc(cfg.amazonDefault || "")}" placeholder="e.g. Personal"></label>
     <div class="btn-row"><button class="btn btn-primary" type="submit">Save rules</button></div>
     <p class="error" role="alert" id="catMsg"></p>
@@ -148,6 +148,12 @@ export function renderSettings(root, ctx) {
       ctx.amazon?.orders
         ? `${ctx.amazon.orders.toLocaleString()} orders saved${ctx.amazon.range ? `, ${esc(ctx.amazon.range[0])} to ${esc(ctx.amazon.range[1])}` : ""}${ctx.amazon.importedAt ? ` (uploaded ${esc(ctx.amazon.importedAt.slice(0, 10))})` : ""}. Matched ${ctx.amazon.matched} of ${ctx.amazon.amazonCharges} Amazon charges.`
         : "No order history uploaded yet."
+    }</p>
+    <h3>Email receipts</h3>
+    <p class="muted fin-sub">${
+      ctx.amazon?.receiptsAt
+        ? `Gmail receipts last scanned ${esc(String(ctx.amazon.receiptsAt).slice(0, 10))}. Matched ${ctx.amazon.receiptMatched || 0} charges to ${ctx.amazon.receipts || 0} receipts; their merchant and items feed the rules above (item rules apply to receipt items too), and Amazon order emails fill in orders missing from your upload.`
+        : "Link Gmail on the <a href=\"admin/gmail/#receipts\">Gmail page</a> and purchase emails are matched to charges every morning, showing which items each charge paid for."
     }</p>
     ${
       ctx.amazon?.unmatched?.length

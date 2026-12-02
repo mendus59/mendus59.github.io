@@ -1,0 +1,53 @@
+/* Gmail tools. Colors come from the site tokens; status colors are defined here for both themes. */
+:root { --gm-ok: #2f6f4f; --gm-warn: #8a5a0f; --gm-bad: #b5482b; }
+@media (prefers-color-scheme: dark) { :root { --gm-ok: #6fbf8f; --gm-warn: #e0a84f; --gm-bad: #e8846a; } }
+
+.gm { max-width: 1120px; padding-bottom: 48px; display: grid; gap: 14px; }
+.gm-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.gm-grid > * { min-width: 0; }
+.gm-h, .panel h2.gm-h { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.gm-sub { font-size: 0.88rem; margin: 4px 0 10px; }
+.gm-mt { margin-top: 12px; }
+.gm-ok { margin: 12px 0 0; }
+.gm-connect { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; font-size: 0.92rem; }
+.gm-connect .error:empty { display: none; }
+.gm-connect .error { flex-basis: 100%; }
+.gm-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.gm-controls label:not(.gm-check) { display: flex; align-items: center; gap: 8px; font-size: 0.92rem; }
+.gm-controls select { width: auto; }
+.gm-check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.92rem; }
+.gm-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+
+.gm-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.gm-seg button { font: inherit; font-size: 0.9rem; background: var(--surface); color: var(--text); border: 0; padding: 6px 14px; cursor: pointer; }
+.gm-seg button + button { border-left: 1px solid var(--border); }
+.gm-seg button[aria-checked="true"] { background: var(--accent); color: var(--accent-text); }
+.gm-seg small { opacity: 0.75; margin-left: 4px; }
+
+.gm-scroll { overflow-x: auto; }
+.gm-tbl { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.gm-tbl th { text-align: left; font-weight: 600; font-size: 0.8rem; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.gm-tbl td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.gm-tbl td:first-child, .gm-tbl th:first-child { width: 28px; }
+.gm-tbl tr.muted { opacity: 0.6; }
+.gm-cellsub { display: block; font-size: 0.8rem; margin-top: 2px; overflow-wrap: anywhere; }
+.gm-acts { white-space: nowrap; text-align: right; }
+.gm-acts .btn + .btn { margin-left: 6px; }
+.gm-pill { display: inline-flex; font-size: 0.78rem; padding: 1px 9px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
+.gm-pill.warn { color: var(--gm-warn); }
+.gm-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.gm-dot.ok { background: var(--gm-ok); }
+.gm-dot.bad { background: var(--gm-bad); }
+.gm-facts, .gm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 0.92rem; }
+.gm-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#settings .gm-list li { display: list-item; list-style: disc; margin-left: 18px; }
+p[role="status"]:empty { display: none; }
+
+.gm-tbl td.nw { white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .gm-tbl .gm-n { display: none; }
+  .gm-seg button { padding: 6px 10px; }
+  .gm-acts { white-space: normal; }
+  .gm-acts .btn { margin: 0 0 4px 0 !important; display: block; width: 100%; }
+}

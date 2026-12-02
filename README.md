@@ -135,6 +135,8 @@ sets them up the first time.
 
 - **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): contract income target, spending, accounts
   and settings. See [Finance dashboard](#finance-dashboard).
+- **Gmail** ([`/admin/gmail/`](https://patmendus.com/admin/gmail/)): unsubscribe from promotions and/or notifications,
+  archive or trash old clutter, find big emails, and a daily receipt scan for the finance tab. See [Gmail tools](#gmail-tools).
 
 Editing the project list needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
 this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
@@ -185,6 +187,21 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
      valued at spot prices, since Plaid can't read Coinbase holdings.
 4. Give the admin's GitHub token **Actions: Read and write** too, so the page can start the workflow.
 5. Open `/admin/finance/` → Settings → **Link a bank** for each institution, then set each account's role and save the rules.
+
+## Gmail tools
+
+`/admin/gmail/` works on the owner's Gmail in two ways:
+
+- **In the page** (Unsubscribe and Cleanup tabs): "Connect Gmail" asks Google for a one-hour `gmail.modify` token that stays
+  in that browser tab. Senders are grouped by Gmail tab (Promotions vs Updates/Social/Forums) and unsubscribed through
+  their `List-Unsubscribe` header: one-click POST, an unsubscribe email, or a link to open. Only the senders acted on
+  are saved (`private/gmail_state`).
+- **Daily receipt scan**: [`.github/workflows/gmail-sync.yml`](.github/workflows/gmail-sync.yml) runs
+  [`scripts/gmail/sync.mjs`](scripts/gmail/sync.mjs) with a read-only refresh token kept in `secret/gmail` (no browser can
+  read it). It saves merchant, date, total and item names (parsed by [`admin/gmail/parse.js`](admin/gmail/parse.js)) to
+  `private/fin_receipts`; the finance dashboard matches them to charges by amount and date and uses the items for
+  categories. Needs the Gmail API enabled, the Firebase web OAuth client's ID saved on the page's Setup tab, and its
+  secret in the `GMAIL_CLIENT_SECRET` repository secret. The Setup tab lists the steps.
 
 ## App status & usage
 
