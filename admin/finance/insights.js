@@ -269,6 +269,16 @@ export const WRITE_OFFS = [
   },
   { key: "office", name: "Office supplies & workspace", pct: 100, re: /staples|office depot|officemax|wework|regus|industrious|fedex office|ups store|\bdesk\b|office chair|ergonomic|printer|toner/ },
   { key: "pro", name: "Professional fees & events", pct: 100, re: /linkedin premium|linkedin|meetup|conference|summit pass|ieee|\bacm\b|toastmasters/ },
+  // Home office: whole-home costs, deducted at the office's share of the home (Settings in the Taxes tab).
+  // Internet and phone stay in their own groups above, so they aren't counted twice.
+  {
+    key: "home",
+    name: "Home office: utilities & housing",
+    pct: 0,
+    home: true,
+    c2: /RENT_AND_UTILITIES_(GAS_AND_ELECTRICITY|WATER|SEWAGE_AND_WASTE_MANAGEMENT|OTHER_UTILITIES|RENT)/,
+    re: /puget sound energy|\bpse\b|pg&e|seattle city light|snohomish pud|tacoma public util|edison|duke energy|xcel energy|dominion energy|national grid|con ?ed|nw natural|cascade natural gas|water dist|utilities dept|city of .* util|sewer|waste management|\bwm\b.*(ezpay|corp)|republic services|recology|homeowners? ins|home insurance|renters ins|lemonade|hoa\b|homeowners assoc|pest control|terminix|orkin|home security|adt security|simplisafe/,
+  },
 ];
 const TAX_PAYMENT = /\b(irs|us treasury|u\.s\. treasury|eftps|usataxpymt|tax pymt|estimated tax|franchise tax|dept of revenue|department of revenue)\b/i;
 
