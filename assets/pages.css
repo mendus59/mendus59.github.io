@@ -11,7 +11,7 @@
 /* About */
 .about-intro { display: grid; grid-template-columns: 240px 1fr; gap: 32px; align-items: start; }
 .about-photo { width: 100%; height: auto; aspect-ratio: 1; border-radius: 20px; border: 1px solid var(--border); background: var(--chip); }
-.about-intro h2 { margin-top: 0; }
+.about-intro h1 { font-size: clamp(1.6rem, 1.3rem + 1.2vw, 2.1rem); letter-spacing: -0.015em; margin: 0 0 12px; }
 .lead { font-size: 1.12rem; }
 @media (max-width: 640px) {
   .about-intro { grid-template-columns: 1fr; gap: 20px; }
@@ -69,8 +69,8 @@ button.btn-primary { background: var(--accent); color: var(--accent-text); }
   @page { size: letter; margin: 0.45in 0.5in; }
   :root { --bg: #fff; --surface: #fff; --text: #111; --muted: #444; --border: #ccc; --accent: #2f5d50; color-scheme: light; }
   body { background: #fff; font-size: 9.5pt; line-height: 1.35; }
-  .site-header, .site-footer, .resume-actions, .no-print { display: none !important; }
-  .page { max-width: none; padding: 0; }
+  .site-nav, .site-header, .site-footer, .resume-actions, .no-print { display: none !important; }
+  .page, .site-nav + main { max-width: none; padding: 0; }
   .resume { border: 0; box-shadow: none; padding: 0; border-radius: 0; }
   .resume header h1 { font-size: 20pt; }
   .resume h2 { margin: 11pt 0 5pt; padding-bottom: 3pt; }
