@@ -77,6 +77,49 @@ export const FORMS = {
       sec199a: { label: "Section 199A dividends (box 5)", re: [/^5\s*-?\s*section 199a dividends/i, /section 199a dividends/i] },
     },
   },
+  // A filed return: the lines that carry into next year's estimate. Labels are matched by wording, since the line
+  // numbers move between years.
+  1040: {
+    name: "1040 · Tax return",
+    detect: [/\b1040\b/i, /individual income tax return/i],
+    only: true, // a return PDF mentions other forms (Schedule B names 1099-INT); keep just the return's own pages
+    wrap: true,
+    issuer: null,
+    boxes: {
+      wages: { label: "Wages (line 1z)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?add lines 1a through 1h/i, /^(\d{1,2}[a-z]? )?([a-z] )?(wages, salaries, tips|total amount from form\(s\) w-2)/i] },
+      interest: { label: "Taxable interest (line 2b)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?taxable interest/i] },
+      qualifiedDiv: { label: "Qualified dividends (line 3a)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?qualified dividends/i] },
+      ordinaryDiv: { label: "Ordinary dividends (line 3b)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?ordinary dividends/i] },
+      capGain: { label: "Capital gain or loss (line 7)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?capital gain or \(loss\)/i] },
+      sched1: { label: "Other income, Schedule 1 (line 8)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?additional income from schedule 1/i, /^(\d{1,2}[a-z]? )?([a-z] )?other income from schedule 1/i] },
+      totalIncome: { label: "Total income (line 9)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?add lines 1z, 2b/i] },
+      adjustments: { label: "Adjustments to income (line 10)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?adjustments to income/i] },
+      agi: { label: "Adjusted gross income (line 11)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?subtract line 10 from line 9/i] },
+      deduction: { label: "Standard or itemized deduction (line 12)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?standard deduction or itemized deductions/i, /^(\d{1,2}[a-z]? )?([a-z] )?(standard|itemized) deduction/i] },
+      qbi: { label: "Qualified business income deduction (line 13)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?qualified business income deduction/i] },
+      taxable: { label: "Taxable income (line 15)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?subtract line 14 from line 11/i] },
+      otherTaxes: { label: "Other taxes incl. self-employment (line 23)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?(other|additional) taxes, including self-employment/i] },
+      totalTax: { label: "Total tax (line 24)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?add lines 22 and 23/i] },
+      withheld: { label: "Federal tax withheld (line 25d)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?add lines 25a through 25c/i] },
+      estPaid: { label: "Estimated payments (line 26)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?(20\d\d )?estimated tax payments and amount applied/i] },
+      totalPaid: { label: "Total payments (line 33)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?add lines 25d, 26/i] },
+      refund: { label: "Overpaid (line 34)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?if line 33 is more than line 24/i] },
+      owed: { label: "Amount you owe (line 37)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?subtract line 33 from line 24/i] },
+    },
+  },
+  "Sch C": {
+    name: "Schedule C · Business profit",
+    detect: [/schedule c\b/i, /profit or loss from business/i],
+    wrap: true,
+    issuer: null,
+    boxes: {
+      receipts: { label: "Gross receipts (line 1)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?gross receipts or sales/i] },
+      grossIncome: { label: "Gross income (line 7)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?gross income\b/i] },
+      expenses: { label: "Expenses before home office (line 28)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?total expenses\b/i] },
+      homeOffice: { label: "Home office (line 30)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?expenses for business use of your home/i] },
+      profit: { label: "Net profit or loss (line 31)", re: [/^(\d{1,2}[a-z]? )?([a-z] )?net profit or \(loss\)/i] },
+    },
+  },
 };
 
 // ---------- reading the PDF (browser) ----------
@@ -96,7 +139,7 @@ export async function readPdf(file) {
 }
 
 // Text pieces with positions, plus values typed into fillable form fields. Exported for tests (Node's pdf.js).
-export async function pdfItems(doc, maxPages = 8) {
+export async function pdfItems(doc, maxPages = 60) {
   const items = [];
   for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
     const page = await doc.getPage(i);
@@ -153,14 +196,17 @@ function segmentsOf(lines) {
     }
   }
   // "1a- Total ordinary dividends" / "1a. ..." → "1a Total ordinary dividends"
-  for (const g of segs) g.s = g.s.replace(/\s+/g, " ").trim().replace(/^(\d{1,2}[a-h]?)\s*[-–.:]\s*/i, "$1 ");
+  for (const g of segs) g.s = g.s.replace(/\s+/g, " ").trim().replace(/^(\d{1,2})\s([a-z])\s/i, "$1$2 ").replace(/^(\d{1,2}[a-h]?)\s*[-–.:]\s*/i, "$1 ");
   return segs;
 }
 
 // A box's value: the dollar amount just below its label (IRS layout), else one on the same line to the right
 // (statement layout, "Total ordinary dividends ..... 123.45").
+// Returns print whole dollars ("152,340." or "152,340"); only trusted there, and only with a comma or a trailing dot,
+// so line numbers like "24" aren't taken for amounts.
+const isWhole = (i) => /^\(?-?\$?\s*\d{1,3}(,\d{3})+\.?\)?$|^\(?-?\$?\s*\d{1,3}\.\)?$/.test(i.s.trim());
 function boxValue(items, lines, segs, spec) {
-  const amounts = items.filter(isAmount);
+  const amounts = items.filter((i) => isAmount(i) || (spec.wrap && isWhole(i)));
   for (const re of spec.re || []) {
     for (const l of lines.filter((l) => re.test(l.text) || l.items.some((i) => re.test(i.s)))) {
       const lab = segs.find((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && re.test(g.s));
@@ -171,6 +217,16 @@ function boxValue(items, lines, segs, spec) {
       const between = amt && segs.some((g) => g !== lab && g.page === l.page && Math.abs(g.y - l.y) < 2.5 && g.x >= lab.end - 1 && g.x < amt.x && /[a-z]{3}/i.test(g.s));
       if (amt && !between && (spec.sameLine || amt.x - lab.end < 450)) return money(amt.s);
     }
+    // A long label that wraps (returns, Schedule C): the amount sits at the right end of its last line.
+    if (spec.wrap)
+      for (const lab of segs.filter((g) => re.test(g.s))) {
+        for (const l of lines.filter((l) => l.page === lab.page && l.y < lab.y - 2 && lab.y - l.y < 26).sort((a, b) => b.y - a.y)) {
+          const first = segs.find((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && g.x < lab.x + 20);
+          if (first && first.x < lab.x - 2) break; // the next numbered line has started
+          const amt = l.items.filter((i) => amounts.includes(i) && i.x > lab.x + 250).at(-1);
+          if (amt) return money(amt.s);
+        }
+      }
     for (const lab of segs.filter((g) => re.test(g.s))) {
       const below = amounts
         .filter((a) => a.page === lab.page && a.y < lab.y - 1 && lab.y - a.y < 34 && a.x > lab.x - 15 && a.x < lab.x + 200)
@@ -220,13 +276,29 @@ const clean = (s) =>
     .trim()
     .slice(0, 50);
 
-function yearOf(text, today) {
+// The tax year: a phrase that states it ("For calendar year 2025", "For the year Jan. 1–Dec. 31, 2025", "Tax year
+// 2025"), else a year standing alone next to that phrase or the form's title, else the most common recent year once
+// revision dates ("Rev. December 2026") and catalog lines are left out. Never later than this year.
+function yearOf(lines, items, segs, today) {
   const max = +today.slice(0, 4);
-  const m = text.match(/(?:calendar year|tax year|for year)\D{0,20}(20\d{2})/i);
-  if (m && +m[1] <= max) return +m[1];
+  const ok = (y) => y >= 2000 && y <= max;
+  const text = lines.map((l) => l.text).join("\n");
+  for (const re of [/for (?:the )?(?:calendar |tax )?year\s+jan(?:uary|\.)?\s*1\s*[–—-]\s*dec(?:ember|\.)?\s*31,?\s*(20\d{2})/i, /(?:calendar year|tax year|for year|taxable year)[\s:]{0,4}(20\d{2})\b/i, /\b(20\d{2})\s+(?:form\s+)?(?:1098|1099|w-2|1040)\b/i, /\b(?:1098|1099-[a-z]+|w-2|1040)\s+(20\d{2})\b/i]) {
+    const m = text.match(re);
+    if (m && ok(+m[1])) return +m[1];
+  }
+  // A lone "2025" (printed or typed) near "For calendar year" or the form number.
+  const anchors = segs.filter((g) => /calendar year|tax year|^form$|^form \S+$|^(1098|1099-\w+|w-2|1040)$/i.test(g.s));
+  const lone = items.filter((i) => /^(20\d{2})$/.test(i.s.trim()) && ok(+i.s.trim()));
+  for (const a of anchors) {
+    const near = lone.filter((i) => i.page === a.page && Math.abs(i.y - a.y) < 40 && Math.abs(i.x - a.x) < 160).sort((p, q) => Math.abs(p.y - a.y) - Math.abs(q.y - a.y));
+    if (near.length) return +near[0].s.trim();
+  }
+  const clean = text.replace(/\(?rev\.?[^)\n]*\)?/gi, " ").replace(/cat\.? no\.?[^\n]*/gi, " ").replace(/omb no\.?[^\n]*/gi, " ");
   const counts = {};
-  for (const y of text.match(/\b20\d{2}\b/g) || []) if (+y <= max && +y >= max - 6) counts[y] = (counts[y] || 0) + 1;
-  const best = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  for (const y of clean.match(/\b20\d{2}\b/g) || []) if (+y <= max && +y >= max - 8) counts[y] = (counts[y] || 0) + 1;
+  // Ties go to the earlier year: forms mention the year after (when they're due) more than the year before.
+  const best = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
   return best ? +best[0] : max - 1;
 }
 
@@ -235,18 +307,19 @@ export function parseForms(items, today = new Date().toISOString().slice(0, 10))
   const lines = linesOf(items);
   const segs = segmentsOf(lines);
   const text = lines.map((l) => l.text).join("\n");
-  const year = yearOf(text, today);
+  const year = yearOf(lines, items, segs, today);
   const out = [];
   for (const [type, f] of Object.entries(FORMS)) {
     if (!f.detect.every((re) => re.test(text)) || (f.not && f.not.test(text))) continue;
     const boxes = {};
     for (const [k, spec] of Object.entries(f.boxes)) {
-      const v = spec.code ? box12(items, segs, spec.code) : boxValue(items, lines, segs, spec);
+      const v = spec.code ? box12(items, segs, spec.code) : boxValue(items, lines, segs, f.wrap ? { ...spec, wrap: true, sameLine: true } : spec);
       if (v != null && Math.abs(v) < 1e8) boxes[k] = r2(v);
     }
     const found = Object.keys(boxes).length;
     if (!found) continue;
-    out.push({ type, year, issuer: issuerOf(lines, segs, f.issuer), boxes });
+    out.push({ type, year, issuer: f.issuer ? issuerOf(lines, segs, f.issuer) : "", boxes });
   }
-  return out;
+  const main = out.filter((f) => FORMS[f.type].only);
+  return main.length ? out.filter((f) => FORMS[f.type].only || FORMS[f.type].wrap) : out;
 }

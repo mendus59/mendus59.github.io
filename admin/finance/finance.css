@@ -163,3 +163,5 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #tfManual { width: auto; max-width: 100%; }
 #taxForms .btn-row { align-items: center; flex-wrap: wrap; }
 #fedEstimate .tf-tot td { font-weight: 600; border-top: 1px solid var(--border); }
+.fin-list { margin: 6px 0; padding-left: 20px; }
+.fin-list li { margin: 2px 0; }
