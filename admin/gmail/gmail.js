@@ -1,7 +1,7 @@
 // Gmail tools: unsubscribe from mailing lists, clean up old clutter and big emails, and purchase receipts for the
 // finance tab. This public file holds no mail. Two kinds of Gmail access:
 //   - "Connect Gmail" on this page: a one-hour token (gmail.modify) kept in this tab only, for unsubscribing and cleanup;
-//   - the daily receipt scan: a read-only refresh token the "Gmail receipts" workflow keeps in secret/gmail, which no
+//   - the daily receipt scan: a refresh token (read and label, no deleting) the "Gmail receipts" workflow keeps in secret/gmail, which no
 //     browser can read (scripts/gmail/sync.mjs).
 // Firestore docs (owner-only): private/gmail_state { done: { email: { at, how } }, keep: [email] } (no mail content),
 // private/gmail_config { clientId }, private/gmail_status (last scan), private/fin_receipts (receipts, see parse.js).
@@ -11,12 +11,14 @@ import * as gm from "./api.js";
 import { scanSenders, unsubscribe } from "./senders.js";
 import { scanReceipts } from "./receipts.js";
 import { KEEP_RECEIPTS } from "./parse.js";
+import { fileReceipts, LABEL } from "./file.js";
 import { FIREBASE_CONFIG } from "../../assets/firebase-config.js";
 
 const $ = (id) => document.getElementById(id);
 const REPO = "mendus59/mendus59.github.io";
 const WORKFLOW = "gmail-sync.yml";
-const READONLY = "https://www.googleapis.com/auth/gmail.readonly";
+// The daily job labels receipts, so its link asks for gmail.modify (read and label; it never deletes).
+const DAILY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const REDIRECT = `${location.origin}/admin/gmail/`;
 
 const state = {
@@ -371,15 +373,23 @@ function drawReceipts() {
   root.innerHTML = `
     <div class="panel">
       <h2 class="gm-h">Daily receipt scan</h2>
-      <p class="muted gm-sub">Every morning a GitHub job reads new purchase emails (read-only) and saves just the merchant, date, total and item names. The <a href="admin/finance/#spending">finance tab</a> matches them to card charges by amount and date, shows each charge's items, and uses them for categories. Amazon order emails count as Amazon orders.</p>
+      <p class="muted gm-sub">Every morning a GitHub job files new purchase emails into a Gmail label called <b>Receipts</b> (out of the inbox, like a folder) and saves just the merchant, date, total and item names. The <a href="admin/finance/#spending">finance tab</a> matches them to card charges by amount and date, shows each charge's items, and uses them for categories. Amazon order emails count as Amazon orders.</p>
       <ul class="gm-facts">
         <li><b>${linked ? '<span class="gm-dot ok"></span>Linked' : st?.state === "error" ? '<span class="gm-dot bad"></span>Problem' : '<span class="gm-dot"></span>Not linked'}</b>${st?.finishedAt ? ` · last run ${esc(new Date(st.finishedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}${st?.state === "error" ? ` · ${esc(st.message)}` : ""}</li>
+        <li>${
+          st?.fileError === "relink"
+            ? `<span class="gm-pill warn">Press Link again</span> so the daily job can file receipts into the ${LABEL} label (the current link is read-only).`
+            : state.receipts?.filedAt
+              ? `Receipts label kept up to date, last ${esc(fmtIso(state.receipts.filedAt))}${st?.filed != null ? ` (${plural(st.filed, "email")} filed${st.untrashed ? `, ${st.untrashed} taken out of Trash` : ""})` : ""}.`
+              : `Receipts haven't been filed into the ${LABEL} label yet. The first run looks back 5 years.`
+        }</li>
         <li>${plural(list.length, "receipt")} saved${state.receipts?.scannedAt ? `, through ${esc(fmtIso(state.receipts.scannedAt))}` : ""}.</li>
       </ul>
       <div class="btn-row gm-mt">
         <button class="btn${linked ? "" : " btn-primary"}" id="rcLink" type="button"${ready ? "" : " disabled"}>${linked ? "Link again" : "Link Gmail for the daily scan"}</button>
         <button class="btn" id="rcRun" type="button"${linked ? "" : " disabled"}>Scan now</button>
         <button class="btn" id="rcLocal" type="button" title="Uses this tab's Gmail connection instead of the daily job">Scan in this browser</button>
+        <button class="btn" id="rcFile" type="button" title="Uses this tab's Gmail connection">File 5 years of receipts now</button>
       </div>
       ${ready ? "" : `<p class="muted gm-sub">Finish the <a href="admin/gmail/#settings">Setup</a> steps first.</p>`}
       <p id="rcMsg" role="status"></p>
@@ -407,7 +417,7 @@ function drawReceipts() {
       client_id: state.config.clientId,
       redirect_uri: REDIRECT,
       response_type: "code",
-      scope: READONLY,
+      scope: DAILY_SCOPE,
       access_type: "offline",
       prompt: "consent",
       login_hint: state.user?.email || "",
@@ -416,6 +426,17 @@ function drawReceipts() {
     location.assign(u.toString());
   };
   $("rcRun").onclick = () => runReceipts("receipts");
+  $("rcFile").onclick = () =>
+    withGmail("rcMsg", async () => {
+      $("rcFile").disabled = true;
+      const r = await fileReceipts(gm.api, 1830, (t) => setMsg("rcMsg", t));
+      const store = (await readJsonDoc("fin_receipts")) || { receipts: [] };
+      store.filedAt = new Date().toISOString();
+      await writeJsonDoc("fin_receipts", store);
+      state.receipts = store;
+      drawReceipts();
+      setMsg("rcMsg", `Filed ${plural(r.filed, "email")} into the ${LABEL} label${r.untrashed ? ` and took ${r.untrashed} out of Trash` : ""}. Find them under ${LABEL} in Gmail's sidebar.`);
+    });
   $("rcLocal").onclick = () =>
     withGmail("rcMsg", async () => {
       $("rcLocal").disabled = true;
@@ -594,7 +615,7 @@ function drawSettings() {
       <h2 class="gm-h">What's kept</h2>
       <ul class="gm-list">
         <li>This tab's Gmail connection is never saved to your account; it ends after an hour or when you close the tab.</li>
-        <li>The daily scan's read-only key is in a Firestore spot no browser can read, only the GitHub job.</li>
+        <li>The daily job's key (it can read and label mail, never delete) is in a Firestore spot no browser can read, only the GitHub job.</li>
         <li>Saved: senders you unsubscribed from or kept, and for receipts only merchant, date, total and item names. No email text.</li>
         <li>To cut access entirely, remove the app at <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">Google account → Third-party connections</a>.</li>
       </ul>

@@ -1,20 +1,24 @@
 // Daily email-receipt scan for /admin/finance/ (run by .github/workflows/gmail-sync.yml). No dependencies: Node 22.
 //
-// TASK=link      swaps the one-time code the Gmail page saved (private/gmail_link) for a read-only Gmail refresh token,
+// TASK=link      swaps the one-time code the Gmail page saved (private/gmail_link) for a Gmail refresh token (gmail.modify,
+//                so it can label receipts; older read-only links still read them),
 //                keeps it in secret/gmail (no Firestore rule allows any browser to read it), then scans.
-// TASK=receipts  (default, daily) reads new purchase emails with that token and adds them to private/fin_receipts.
+// TASK=receipts  (default, daily) files receipts into the Gmail "Receipts" label (5 years back the first time, out of
+//                the inbox and out of Trash), then reads new ones and adds them to private/fin_receipts.
 //
 // Parsing is shared with the browser (admin/gmail/parse.js). Only merchant, date, total, item names and prices are
 // saved, never email bodies. This repo is public, so the log shows only step names and counts, never contents.
 
 import { createSign } from "node:crypto";
 import { parseReceipt, RECEIPT_QUERY } from "../../admin/gmail/parse.js";
+import { fileReceipts } from "../../admin/gmail/file.js";
 
 const env = process.env;
 const TASK = env.TASK || "receipts";
 const FIRST_DAYS = 400; // first scan reaches back this far; later scans only cover what's new
 const KEEP_DAYS = 760; // matches the finance sync's 24 months of transactions
 const MAX_RECEIPTS = 4000;
+const FILE_DAYS = 1830; // the first filing into the Receipts label reaches back 5 years
 const log = (msg) => console.log(msg);
 
 if (!env.FIREBASE_SERVICE_ACCOUNT) {
@@ -87,7 +91,7 @@ async function link() {
   const j = await oauth({ ...(await clientCreds()), code: pending.code, redirect_uri: pending.redirect, grant_type: "authorization_code" });
   await fs("DELETE", "private/gmail_link");
   if (!j.refresh_token) throw new Error("Google didn't send a long-lived key. Remove the app at myaccount.google.com/permissions, then link again.");
-  if (!/gmail\.readonly/.test(j.scope || "")) throw new Error("Gmail read access wasn't granted. Link again and leave the Gmail box ticked.");
+  if (!/gmail\.(readonly|modify)/.test(j.scope || "")) throw new Error("Gmail access wasn't granted. Link again and leave the Gmail box ticked.");
   await writeJson("secret/gmail", { refreshToken: j.refresh_token, linkedAt: new Date().toISOString() });
   log("Gmail linked.");
 }
@@ -95,19 +99,29 @@ async function link() {
 // ---------- Gmail ----------
 
 let gmailToken = null;
+class GmailError extends Error {
+  constructor(status, body) {
+    super(`Gmail said ${status}.`);
+    this.status = status;
+    this.body = body;
+  }
+}
 async function gmail(path, query = {}) {
+  return call(path, { query });
+}
+async function call(path, { method = "GET", query = {}, body } = {}) {
   const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`);
   for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${gmailToken}` } });
-    if (res.ok) return res.json();
+    const res = await fetch(url, { method, headers: { Authorization: `Bearer ${gmailToken}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
     // Per-minute quota (429, or 403 "rateLimitExceeded"/"Quota exceeded"): wait it out.
     const body = res.status === 403 ? await res.text() : "";
     if ((res.status === 429 || /rateLimit|quota/i.test(body)) && attempt < 6) {
       await new Promise((r) => setTimeout(r, Math.min(65000, 10000 * (attempt + 1))));
       continue;
     }
-    throw new Error(`Gmail said ${res.status}.`);
+    throw new GmailError(res.status, body);
   }
 }
 
@@ -120,6 +134,21 @@ async function receipts() {
   gmailToken = (await oauth({ ...(await clientCreds()), refresh_token: secret.refreshToken, grant_type: "refresh_token" })).access_token;
 
   const store = (await readJson("private/fin_receipts")) || { receipts: [] };
+
+  // File receipts into the Gmail "Receipts" label: the last 5 years the first time, then just what's new.
+  const fileDays = store.filedAt ? Math.ceil((Date.now() - new Date(store.filedAt)) / 864e5) + 3 : FILE_DAYS;
+  let filing = {};
+  try {
+    const r = await fileReceipts(call, fileDays);
+    store.filedAt = new Date().toISOString();
+    filing = { filed: r.filed, untrashed: r.untrashed };
+    log(`Filed ${r.filed} receipts into the Receipts label (${r.untrashed} taken out of Trash).`);
+  } catch (err) {
+    if (err.status !== 403) throw err;
+    filing = { fileError: "relink" };
+    log("Can't file receipts: the Gmail link is read-only. Link again on the Gmail page.");
+  }
+
   const known = new Set(store.receipts.map((r) => r.g));
   const since = store.scannedAt ? Math.ceil((Date.now() - new Date(store.scannedAt)) / 864e5) + 3 : FIRST_DAYS;
   const ids = [];
@@ -156,7 +185,7 @@ async function receipts() {
   while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
   await writeJson("private/fin_receipts", store);
   log(`Saved ${found.length} receipts (${store.receipts.length} total).`);
-  return { added: found.length, total: store.receipts.length };
+  return { added: found.length, total: store.receipts.length, ...filing };
 }
 
 // ---------- run ----------
