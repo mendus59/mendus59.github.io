@@ -101,8 +101,10 @@ async function gmail(path, query = {}) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${gmailToken}` } });
     if (res.ok) return res.json();
-    if (res.status === 429 && attempt < 5) {
-      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    // Per-minute quota (429, or 403 "rateLimitExceeded"/"Quota exceeded"): wait it out.
+    const body = res.status === 403 ? await res.text() : "";
+    if ((res.status === 429 || /rateLimit|quota/i.test(body)) && attempt < 6) {
+      await new Promise((r) => setTimeout(r, Math.min(65000, 10000 * (attempt + 1))));
       continue;
     }
     throw new Error(`Gmail said ${res.status}.`);
@@ -144,6 +146,7 @@ async function receipts() {
       }),
     );
     found.push(...batch.filter(Boolean));
+    await new Promise((r) => setTimeout(r, 200)); // ~25 reads a second, well under Gmail's per-user limit
   }
   const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
   store.receipts = [...store.receipts, ...found].filter((r) => r.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d)).slice(-MAX_RECEIPTS);

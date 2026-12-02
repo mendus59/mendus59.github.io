@@ -63,6 +63,7 @@ function setMsg(id, text, isErr = false) {
 
 // Runs an action that needs the Gmail token, connecting first when needed, and shows errors in `msgId`.
 async function withGmail(msgId, fn) {
+  gm.setOnWait((s) => setMsg(msgId, `Gmail asked to slow down. Waiting ${s} seconds, then carrying on…`));
   try {
     if (!gm.connected()) await gm.connect();
     drawConnect();
