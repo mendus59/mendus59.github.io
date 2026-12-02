@@ -116,12 +116,12 @@ async function call(path, { method = "GET", query = {}, body } = {}) {
     const res = await fetch(url, { method, headers: { Authorization: `Bearer ${gmailToken}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
     if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
     // Per-minute quota (429, or 403 "rateLimitExceeded"/"Quota exceeded"): wait it out.
-    const body = res.status === 403 ? await res.text() : "";
-    if ((res.status === 429 || /rateLimit|quota/i.test(body)) && attempt < 6) {
+    const errText = res.status === 403 ? await res.text() : "";
+    if ((res.status === 429 || /rateLimit|quota/i.test(errText)) && attempt < 6) {
       await new Promise((r) => setTimeout(r, Math.min(65000, 10000 * (attempt + 1))));
       continue;
     }
-    throw new GmailError(res.status, body);
+    throw new GmailError(res.status, errText);
   }
 }
 
