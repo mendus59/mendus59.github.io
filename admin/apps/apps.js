@@ -191,6 +191,7 @@ const tile = (value, label, sub = "") => `<div class="ap-tile"><b>${value}</b><s
 function setupNotes(st) {
   const notes = [];
   if (!st.trafficToken) notes.push(`Repo traffic needs the <code>APPS_GITHUB_TOKEN</code> secret. <a href="admin/apps/#settings">Setup steps</a>`);
+  if (st.visitsStale) notes.push(`GoatCounter didn't answer the last sync, so visits are from ${new Date(st.visitsStale).toLocaleString()}. The next sync retries.`);
   if (!st.visitsSetUp) notes.push(st.visitsError === "key-denied" ? `GoatCounter refused the API key. <a href="admin/apps/#settings">Check it</a>` : `App visits need GoatCounter. <a href="admin/apps/#settings">Setup steps</a>`);
   const noFb = st.apps.filter((a) => a.firebase?.error === "no-access");
   if (noFb.length) notes.push(`Firebase user counts need access to ${noFb.length} project${noFb.length > 1 ? "s" : ""}. <a href="admin/apps/#settings">Grant access</a>`);
@@ -392,7 +393,7 @@ function renderSettings() {
     </div>
     <div class="panel">
       <h2>App visits (GoatCounter)</h2>
-      <p>Each app has a small cookie-free GoatCounter script. ${st?.visitsSetUp ? `<span class="pos">Connected.</span>` : st?.visitsError === "key-denied" ? `<span class="amb">GoatCounter refused the API key.</span>` : "Not connected yet."}</p>
+      <p>Each app has a small cookie-free GoatCounter script. ${st?.visitsStale ? `<span class="amb">Connected, but GoatCounter didn't answer the last sync.</span>` : st?.visitsSetUp ? `<span class="pos">Connected.</span>` : st?.visitsError === "key-denied" ? `<span class="amb">GoatCounter refused the API key.</span>` : "Not connected yet."}</p>
       <ol class="steps">
         <li>The GoatCounter site is <a href="https://patmendus.goatcounter.com/" target="_blank" rel="noopener">patmendus.goatcounter.com</a>; one site covers every app (each app is counted under its own path).</li>
         <li>There: user menu → <b>API</b> → New token with <b>Read statistics</b>, and copy it.</li>
