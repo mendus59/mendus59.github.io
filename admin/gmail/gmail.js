@@ -169,14 +169,22 @@ function drawUnsub() {
               <td><input type="checkbox" class="unPick"${state.picked.has(s.email) ? " checked" : ""} aria-label="Unsubscribe from ${esc(s.name)}"></td>
               <td><b>${esc(s.name)}</b>${state.gstate.done[s.email] ? ' <span class="gm-pill warn">still sending</span>' : ""}<small class="muted gm-cellsub">${esc(s.email)} · ${esc(s.subject.slice(0, 80))}</small></td>
               <td class="gm-n">${s.count}<small class="muted gm-cellsub">${s.inbox} in inbox · last ${esc(fmtDay(s.last))}</small></td>
-              <td><span class="gm-pill">${HOW[s.how]}</span></td>
-              <td class="gm-acts"><button class="btn btn-sm unKeep" type="button">${keep.has(s.email) ? "Unkeep" : "Keep"}</button>${s.inbox ? `<button class="btn btn-sm unArch" type="button" title="Archive their emails now in your inbox">Archive ${s.inbox}</button>` : ""}</td>
+              <td>${
+                s.how === "link"
+                  ? `<a class="gm-pill unOpen" href="${safeHttps(s.unsub.https)}" target="_blank" rel="noopener noreferrer" title="Their unsubscribe page; opening it marks this sender done">opens their page ↗</a>`
+                  : `<span class="gm-pill">${HOW[s.how]}</span>`
+              }${s.failed ? ' <span class="gm-pill warn">didn\'t work</span>' : ""}</td>
+              <td class="gm-acts"><button class="btn btn-sm unKeep" type="button">${keep.has(s.email) ? "Unkeep" : "Keep"}</button><button class="btn btn-sm unArch" type="button" title="Archive every email from them that's in your inbox">${s.archived ? "Archived" : s.inbox ? `Archive ${s.inbox}` : "Archive"}</button><button class="btn btn-sm unTrash" type="button" title="Move every email from them to Trash (not starred or important)">${s.trashed ? "Trashed" : "Trash"}</button></td>
             </tr>`,
               )
               .join("")}</tbody></table></div>
       <div class="gm-controls gm-mt">
         <label class="gm-check"><input type="checkbox" id="unArchive" checked> Also archive their emails in my inbox</label>
         <button class="btn btn-primary" id="unGo" type="button"${state.picked.size ? "" : " disabled"}>Unsubscribe from ${plural([...state.picked].filter((e) => rows.some((s) => s.email === e)).length, "sender")}</button>
+      </div>
+      <div class="btn-row gm-mt">
+        <button class="btn" id="unArchSel" type="button"${state.picked.size ? "" : " disabled"}>Just archive selected</button>
+        <button class="btn" id="unTrashSel" type="button"${state.picked.size ? "" : " disabled"}>Just trash selected</button>
       </div>
       <p id="unGoMsg" role="status"></p>
       <div id="unLinks"></div>`
@@ -222,7 +230,7 @@ function drawUnsub() {
       const email = cb.closest("tr").dataset.email;
       cb.checked ? state.picked.add(email) : state.picked.delete(email);
       const n = [...state.picked].filter((e) => rows.some((s) => s.email === e)).length;
-      $("unGo").disabled = !n;
+      $("unGo").disabled = $("unArchSel").disabled = $("unTrashSel").disabled = !n;
       $("unGo").textContent = `Unsubscribe from ${plural(n, "sender")}`;
     }),
   );
@@ -237,18 +245,76 @@ function drawUnsub() {
       drawUnsub();
     }),
   );
+  const senderOf = (el) => sc.senders.find((x) => x.email === el.closest("tr").dataset.email);
   root.querySelectorAll(".unArch").forEach((b) =>
     b.addEventListener("click", () =>
       withGmail("unGoMsg", async () => {
-        const s = sc.senders.find((x) => x.email === b.closest("tr").dataset.email);
         b.disabled = true;
-        await gm.archive(await gm.listIds(`from:${s.email} in:inbox`, 5000));
-        s.inbox = 0;
+        const n = await archiveFrom(senderOf(b));
         b.textContent = "Archived";
+        setMsg("unGoMsg", `Archived ${plural(n, "email")}.`);
       }),
     ),
   );
+  // Trash asks for a second click, since it covers every email from that sender.
+  root.querySelectorAll(".unTrash").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.dataset.armed !== "1") {
+        b.dataset.armed = "1";
+        b.textContent = "Trash all?";
+        return;
+      }
+      withGmail("unGoMsg", async () => {
+        b.disabled = true;
+        const n = await trashFrom(senderOf(b));
+        b.textContent = "Trashed";
+        setMsg("unGoMsg", `Moved ${plural(n, "email")} to Trash.`);
+      });
+    }),
+  );
+  root.querySelectorAll(".unOpen").forEach((a) =>
+    a.addEventListener("click", () => {
+      state.gstate.done[senderOf(a).email] = { at: new Date().toISOString(), how: "link" };
+      saveState().catch(() => {});
+      a.closest("tr").classList.add("muted");
+    }),
+  );
+  const bulk = (fn, verb) =>
+    withGmail("unGoMsg", async () => {
+      const picked = rows.filter((s) => state.picked.has(s.email));
+      $("unArchSel").disabled = $("unTrashSel").disabled = true;
+      let n = 0;
+      for (const [i, s] of picked.entries()) {
+        setMsg("unGoMsg", `${verb} ${i + 1} of ${picked.length}: ${s.name}…`);
+        n += await fn(s);
+      }
+      drawUnsub();
+      setMsg("unGoMsg", `${verb === "Archiving" ? "Archived" : "Moved to Trash:"} ${plural(n, "email")} from ${plural(picked.length, "sender")}.`);
+    });
+  if ($("unArchSel")) $("unArchSel").onclick = () => bulk(archiveFrom, "Archiving");
+  if ($("unTrashSel"))
+    $("unTrashSel").onclick = () => {
+      const b = $("unTrashSel");
+      if (b.dataset.armed !== "1") return void ((b.dataset.armed = "1"), (b.textContent = "Trash every email from them?"));
+      bulk(trashFrom, "Trashing");
+    };
   if ($("unGo")) $("unGo").onclick = () => withGmail("unGoMsg", () => runUnsub(rows));
+}
+
+// Every email from a sender: archive what's in the inbox (any age), or trash all but starred and important ones.
+async function archiveFrom(s) {
+  const ids = await gm.listIds(`from:${s.email} in:inbox`, 5000);
+  if (ids.length) await gm.archive(ids);
+  s.inbox = 0;
+  s.archived = true;
+  return ids.length;
+}
+async function trashFrom(s) {
+  const ids = await gm.listIds(`from:${s.email} -in:trash -is:starred -is:important`, 5000);
+  if (ids.length) await gm.trash(ids);
+  s.inbox = 0;
+  s.trashed = true;
+  return ids.length;
 }
 
 async function runUnsub(rows) {
@@ -267,19 +333,18 @@ async function runUnsub(rows) {
         state.gstate.done[s.email] = { at: new Date().toISOString(), how };
         ok++;
       }
-      if (alsoArchive && s.inbox) {
-        await gm.archive(await gm.listIds(`from:${s.email} in:inbox`, 5000));
-        s.inbox = 0;
-      }
+      if (alsoArchive) await archiveFrom(s);
       state.picked.delete(s.email);
+      s.failed = false;
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) throw err;
+      s.failed = true;
       failed++;
     }
   }
   await saveState().catch(() => {});
   drawUnsub();
-  setMsg("unGoMsg", `Unsubscribed from ${plural(ok, "sender")}.${failed ? ` ${failed} failed; try them again later.` : ""}${manual.length ? ` ${manual.length} need one click on their own page:` : ""}`, failed > 0);
+  setMsg("unGoMsg", `Unsubscribed from ${plural(ok, "sender")}.${failed ? ` ${failed} didn't work (marked below); you can still archive or trash their mail.` : ""}${manual.length ? ` ${manual.length} need one click on their own page:` : ""}`, failed > 0);
   if (manual.length) {
     $("unLinks").innerHTML = `<ul class="gm-list">${manual
       .map((s) => `<li><a class="btn btn-sm" href="${safeHttps(s.unsub.https)}" target="_blank" rel="noopener noreferrer" data-email="${esc(s.email)}">Open</a> ${esc(s.name)} <small class="muted">${esc(s.email)}</small></li>`)
