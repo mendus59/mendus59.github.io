@@ -192,8 +192,23 @@ input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
 .tool-form { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 
 /* Link back to the public site, top of every admin page */
-.admin-home { display: inline-block; margin-bottom: 6px; font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.admin-home:hover { text-decoration: underline; }
 .section-title { font-size: 1.25rem; margin: 8px 0 12px; }
 #featured { margin-bottom: 32px; }
 .featured-more summary { cursor: pointer; font-weight: 600; color: var(--accent); margin: 4px 0 12px; width: max-content; }
+
+/* Nav bar: same links on every admin page, pinned to the top */
+.admin-nav { position: sticky; top: 0; z-index: 50; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 1px 8px rgb(0 0 0 / 0.05); }
+.admin-nav-inner { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.admin-nav-home { font-weight: 700; font-size: 0.9rem; text-decoration: none; white-space: nowrap; }
+.admin-nav-links { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; padding: 8px 0; }
+.admin-nav-links::-webkit-scrollbar { display: none; }
+.admin-nav-links a { padding: 6px 12px; border-radius: 999px; text-decoration: none; font-weight: 600; font-size: 0.92rem; color: var(--text); white-space: nowrap; }
+.admin-nav-links a:hover { background: var(--chip); }
+.admin-nav-links a[aria-current="page"] { background: var(--accent); color: var(--accent-text); }
+.admin-nav #signout { flex: none; }
+.admin-header { padding-top: 20px; }
+@media (max-width: 600px) {
+  .admin-nav-inner { flex-wrap: wrap; gap: 0 12px; padding-top: 6px; }
+  .admin-nav-home { flex: 1; }
+  .admin-nav-links { order: 3; flex: 0 0 100%; padding: 4px 0 8px; }
+}
