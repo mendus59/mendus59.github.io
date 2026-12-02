@@ -320,14 +320,35 @@ export function renderPlan(root, snap, cfg, prefs, setPrefs, actions, tip) {
 
 // ---------- Taxes ----------
 
-export function taxEstimate(y, pct, rate) {
+// Home office (cfg.homeOffice: { office, home, extra }): the office's share of the home's utilities and housing
+// costs, plus that share of mortgage interest and property tax you enter (only those parts of a mortgage payment
+// count). The simplified method ($5 a square foot, up to 300) is used when it's larger. Neither can exceed what
+// the contract work earns after its other expenses.
+export function homeShare(ho) {
+  const office = +ho?.office || 0,
+    home = +ho?.home || 0;
+  return office > 0 && home > office ? r2((office / home) * 100) : 0;
+}
+export function taxEstimate(y, pct, rate, ho = {}) {
+  const share0 = homeShare(ho);
   const groups = WRITE_OFFS.map((w) => {
     const list = y.candidates.filter((c) => c.group === w.key);
     const on = list.filter((c) => !c.off);
-    const share = +pick(pct, w.key, w.pct);
+    const share = w.home ? share0 : +pick(pct, w.key, w.pct);
     return { ...w, share, list, spent: r2(sum(on.map((c) => c.amt))), deductible: r2((sum(on.map((c) => c.amt)) * share) / 100) };
   });
-  const deductible = r2(sum(groups.map((g) => g.deductible)));
+  const home = groups.find((g) => g.home);
+  const others = r2(sum(groups.filter((g) => !g.home).map((g) => g.deductible)));
+  const regular = r2(((home.spent + (+ho?.extra || 0)) * share0) / 100);
+  const simplified = share0 ? Math.min(+ho.office || 0, 300) * 5 : 0;
+  const cap = Math.max(0, y.contract - others);
+  const homeDed = r2(Math.min(Math.max(regular, simplified), cap));
+  home.deductible = homeDed;
+  home.method = !share0 ? null : simplified > regular ? "simplified" : "regular";
+  home.regular = regular;
+  home.simplified = simplified;
+  home.capped = Math.max(regular, simplified) > cap;
+  const deductible = r2(others + homeDed);
   const net = Math.max(0, y.contract - deductible);
   const se = r2(net * 0.9235 * 0.153);
   const income = r2(Math.max(0, net - se / 2) * (rate / 100));
@@ -341,7 +362,9 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
   const y = snap.taxes.years[yk];
   const pct = cfg.taxPct || {};
   const rate = +pick(cfg, "taxRate", 24);
-  const est = taxEstimate(y, pct, rate);
+  const ho = cfg.homeOffice || {};
+  const est = taxEstimate(y, pct, rate, ho);
+  const hg = est.groups.find((g) => g.home);
   const paid = r2(sum(y.taxPaid.map((t) => t.amt)));
   const today = todayOf(snap);
   const maxG = Math.max(1, ...est.groups.map((g) => g.spent));
@@ -366,7 +389,7 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
     <div class="fin-scroll"><table class="viz-tbl"><tr><th>Kind</th><th></th><th>Spent</th><th>Work share (%)</th><th>Deductible</th></tr>${est.groups
       .map(
         (g) =>
-          `<tr><td>${esc(g.name)}<small class="muted tx-sub">${g.list.length} charge${g.list.length === 1 ? "" : "s"}</small></td><td class="viz-barcell">${bar(g.spent, maxG, "s1", tip(money(g.spent), g.name))}</td><td>${money0(g.spent)}</td><td><input class="tax-pct" data-k="${g.key}" type="number" min="0" max="100" step="5" value="${esc(g.share)}" aria-label="Work share for ${esc(g.name)}"></td><td>${money0(g.deductible)}</td></tr>`,
+          `<tr><td>${esc(g.name)}<small class="muted tx-sub">${g.list.length} charge${g.list.length === 1 ? "" : "s"}</small></td><td class="viz-barcell">${bar(g.spent, maxG, "s1", tip(money(g.spent), g.name))}</td><td>${money0(g.spent)}</td><td>${g.home ? `<a href="admin/finance/#taxes" class="muted" data-jump="homeOffice">${g.share ? `${g.share}% of home` : "set up below"}</a>` : `<input class="tax-pct" data-k="${g.key}" type="number" min="0" max="100" step="5" value="${esc(g.share)}" aria-label="Work share for ${esc(g.name)}">`}</td><td>${money0(g.deductible)}</td></tr>`,
       )
       .join("")}<tr class="sec"><td colspan="4">Total</td><td>${money0(est.deductible)}</td></tr></table></div>
     ${
@@ -387,8 +410,44 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
           .join("")}</table></div></details>`,
       )
       .join("")}
-    <p class="fin-note">Not tax advice: keep receipts, and check the list with a tax professional. A home office can also count if part of your home is used only for work; that isn't estimated here.</p>
-  </div>`;
+    <p class="fin-note">Not tax advice: keep receipts, and check the list with a tax professional.</p>
+  </div>
+
+  <form class="panel stack-form" id="homeOffice">
+    <h2 class="fin-h">Home office</h2>
+    <p class="muted fin-sub">A room used regularly and only for your contract work can deduct its share of the home's costs: utilities, rent, home insurance, HOA dues and repairs, plus that share of mortgage interest and property tax. The utilities and housing charges found this year are under "Home office" above; uncheck any that aren't for your home.</p>
+    <div class="set-grid">
+      <label>Office (sq ft)<input name="office" type="number" min="0" step="1" value="${esc(ho.office ?? "")}" placeholder="e.g. 360"></label>
+      <label>Whole home (sq ft)<input name="home" type="number" min="0" step="1" value="${esc(ho.home ?? "")}" placeholder="e.g. 1890"></label>
+      <label>Mortgage interest + property tax for the year ($)<small class="muted">From your lender's Form 1098 and your tax bill. Leave blank if you rent.</small><input name="extra" type="number" min="0" step="1" value="${esc(ho.extra ?? "")}"></label>
+    </div>
+    <div class="btn-row"><button class="btn btn-primary" type="submit"${actions.saveCfg ? "" : " disabled"}>Save</button></div>
+    ${
+      hg.share
+        ? `<div class="fin-tiles fin-gap">
+        ${tile(`${hg.share}%`, `of the home (${esc(ho.office)} of ${esc(ho.home)} sq ft)`)}
+        ${tile(money0(hg.regular), `regular method: ${hg.share}% of ${money0(hg.spent)} in charges${+ho.extra ? ` + ${money0(+ho.extra)} interest & tax` : ""}`, hg.method === "regular" ? "pos" : "")}
+        ${tile(money0(hg.simplified), `simplified method: $5 × ${Math.min(+ho.office, 300)} sq ft (300 max)`, hg.method === "simplified" ? "pos" : "")}
+        ${tile(money0(hg.deductible), `counted above (the larger one${hg.capped ? ", limited to your contract profit" : ""})`)}
+      </div>
+      <p class="fin-note">Depreciation of the home isn't included. The home office deduction can't create a loss: it's limited to what the contract work earns after its other expenses. You pick one method per year on Form 8829 (regular) or Schedule C (simplified).</p>`
+        : `<p class="fin-note">Enter both sizes to see the deduction.</p>`
+    }
+    <p class="error" role="alert" id="homeMsg"></p>
+  </form>`;
+  root.querySelector("#homeOffice").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const n = (k) => (f.get(k) === "" ? "" : Math.max(0, +f.get(k)));
+    const next = { office: n("office"), home: n("home"), extra: n("extra") };
+    if (next.office && next.home && next.office >= next.home) return void (root.querySelector("#homeMsg").textContent = "The office has to be smaller than the whole home.");
+    try {
+      await actions.saveCfg?.({ homeOffice: next });
+    } catch (err) {
+      root.querySelector("#homeMsg").textContent = err?.message || String(err);
+    }
+  };
+  root.querySelectorAll("[data-jump]").forEach((a) => (a.onclick = (e) => (e.preventDefault(), root.querySelector("#homeOffice").scrollIntoView({ behavior: "smooth" }))));
   root.querySelector("#taxYear").onchange = (e) => setPrefs({ year: e.target.value });
   root.querySelector("#taxRate").onchange = (e) => actions.saveCfg?.({ taxRate: e.target.value === "" ? 24 : +e.target.value });
   root.querySelectorAll(".tax-pct").forEach((inp) => (inp.onchange = () => actions.saveCfg?.({ taxPct: { ...pct, [inp.dataset.k]: inp.value === "" ? undefined : +inp.value } })));
