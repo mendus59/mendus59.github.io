@@ -450,7 +450,7 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
     }
     <p class="error" role="alert" id="homeMsg"></p>
   </form>`;
-  appendTaxPanels(root, { year: yk, y, est, cfg, today, homePct: hg.share, forms: allForms, actions: { ...actions, redraw: undefined }, redraw: () => actions.redraw?.() });
+  appendTaxPanels(root, { year: yk, y, yPrev: snap.taxes?.years?.[+yk - 1] || null, est, cfg, today, homePct: hg.share, forms: allForms, actions: { ...actions, redraw: undefined }, redraw: () => actions.redraw?.() });
   root.querySelector("#homeOffice").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
