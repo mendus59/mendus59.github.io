@@ -12,7 +12,7 @@ jobs:
         run: |
           B=https://patmendus.goatcounter.com/api/v0
           echo "key length: ${#K}"
-          for p in "stats/hits?start=2026-10-29&end=2026-12-02&limit=100&daily=true" "stats/hits?start=2026-11-24&end=2026-12-02&limit=100&daily=true" "stats/hits?start=2026-11-23&end=2026-12-02&limit=3&daily=true" "stats/hits?start=2026-10-29&end=2026-12-02&limit=3"; do
+          for p in "stats/hits?start=2026-10-30&end=2026-12-03&limit=100&daily=true" "stats/hits?start=2026-11-01&end=2026-12-04&limit=100&daily=true"; do
             code=$(curl -s -o out.json -w '%{http_code}' -H "Authorization: Bearer $K" -H 'Content-Type: application/json' "$B/$p")
             echo "== $p -> $code"
             if [ "$p" = "me" ]; then jq -c '{token_perm: .token.permissions, site_id: .user.site_id}' out.json 2>/dev/null || head -c 200 out.json; 
