@@ -3,6 +3,7 @@
 // for what-if inputs, kept in this browser.
 
 import { WRITE_OFFS, PER_YEAR, addMonthsDay } from "./insights.js";
+import { appendTaxPanels, formsFor, from1098 } from "./taxes.js";
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money0 = (n) => (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n)).toLocaleString("en-US");
@@ -356,24 +357,31 @@ export function taxEstimate(y, pct, rate, ho = {}) {
 }
 
 export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
-  const years = Object.keys(snap.taxes?.years || {}).sort().reverse();
+  const allForms = actions.taxForms || [];
+  const today = todayOf(snap);
+  const years = [...new Set([...Object.keys(snap.taxes?.years || {}), ...allForms.map((f) => String(f.year))])].sort().reverse();
   if (!years.length) return void (root.innerHTML = `<div class="panel"><p class="muted">No transactions for this year yet.</p></div>`);
   const yk = years.includes(String(prefs.year)) ? String(prefs.year) : years[0];
-  const y = snap.taxes.years[yk];
+  const yForms = formsFor(allForms, yk);
+  const y0 = snap.taxes?.years?.[yk] || emptyYear(+yk);
+  // Contract income: the larger of the 1099-NECs and the deposits seen (either can miss some).
+  const necTotal = r2(sum(yForms.filter((f) => f.type === "1099-NEC").map((f) => +f.boxes?.nec || 0)));
+  const y = necTotal > y0.contract ? { ...y0, contract: necTotal, contractFrom: "1099-NEC", deposits: y0.contract } : y0;
   const pct = cfg.taxPct || {};
   const rate = +pick(cfg, "taxRate", 24);
-  const ho = cfg.homeOffice || {};
+  // A saved 1098 for the year supplies the mortgage interest, property tax and home insurance.
+  const f98 = from1098(yForms);
+  const ho = { ...(cfg.homeOffice || {}), ...(f98 ? { extra: f98.total } : {}) };
   const est = taxEstimate(y, pct, rate, ho);
   const hg = est.groups.find((g) => g.home);
   const paid = r2(sum(y.taxPaid.map((t) => t.amt)));
-  const today = todayOf(snap);
   const maxG = Math.max(1, ...est.groups.map((g) => g.spent));
   root.innerHTML = `
   <div class="panel">
     <div class="viz-head"><h2 class="fin-h">Taxes · ${esc(yk)}${yk === today.slice(0, 4) ? " so far" : ""}</h2>
       <label class="viz-inline">Year <select id="taxYear">${years.map((k) => `<option${k === yk ? " selected" : ""}>${esc(k)}</option>`).join("")}</select></label></div>
     <div class="fin-tiles">
-      ${tile(money0(y.contract), `contract income (${y.contractCount} check${y.contractCount === 1 ? "" : "s"})`)}
+      ${tile(money0(y.contract), y.contractFrom ? "contract income (from your 1099-NECs)" : `contract income (${y.contractCount} check${y.contractCount === 1 ? "" : "s"})`)}
       ${tile(money0(est.deductible), "possible write-offs, after business-use share")}
       ${tile(money0(est.total), `estimated tax on contract income · ${money0(est.se)} self-employment + ${money0(est.income)} income tax`, "amb")}
       ${tile(money0(paid), `tax payments found${y.taxPaid.length ? "" : " (none matched IRS / Treasury)"}`)}
@@ -419,14 +427,18 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
     <div class="set-grid">
       <label>Office (sq ft)<input name="office" type="number" min="0" step="1" value="${esc(ho.office ?? "")}" placeholder="e.g. 360"></label>
       <label>Whole home (sq ft)<input name="home" type="number" min="0" step="1" value="${esc(ho.home ?? "")}" placeholder="e.g. 1890"></label>
-      <label>Mortgage interest + property tax for the year ($)<small class="muted">From your lender's Form 1098 and your tax bill. Leave blank if you rent.</small><input name="extra" type="number" min="0" step="1" value="${esc(ho.extra ?? "")}"></label>
+      ${
+        f98
+          ? `<p class="fin-note">From your ${esc(yk)} Form 1098: ${money0(f98.interest)} mortgage interest + ${money0(f98.propertyTax)} property tax + ${money0(f98.insurance)} home insurance = ${money0(f98.total)} counted as housing costs.<input name="extra" type="hidden" value="${esc(cfg.homeOffice?.extra ?? "")}"></p>`
+          : `<label>Mortgage interest + property tax for the year ($)<small class="muted">From your lender's Form 1098 and your tax bill (or add the 1098 under Tax forms). Leave blank if you rent.</small><input name="extra" type="number" min="0" step="1" value="${esc(ho.extra ?? "")}"></label>`
+      }
     </div>
     <div class="btn-row"><button class="btn btn-primary" type="submit"${actions.saveCfg ? "" : " disabled"}>Save</button></div>
     ${
       hg.share
         ? `<div class="fin-tiles fin-gap">
         ${tile(`${hg.share}%`, `of the home (${esc(ho.office)} of ${esc(ho.home)} sq ft)`)}
-        ${tile(money0(hg.regular), `regular method: ${hg.share}% of ${money0(hg.spent)} in charges${+ho.extra ? ` + ${money0(+ho.extra)} interest & tax` : ""}`, hg.method === "regular" ? "pos" : "")}
+        ${tile(money0(hg.regular), `regular method: ${hg.share}% of ${money0(hg.spent)} in charges${+ho.extra ? ` + ${money0(+ho.extra)} ${f98 ? "from the 1098" : "interest & tax"}` : ""}`, hg.method === "regular" ? "pos" : "")}
         ${tile(money0(hg.simplified), `simplified method: $5 × ${Math.min(+ho.office, 300)} sq ft (300 max)`, hg.method === "simplified" ? "pos" : "")}
         ${tile(money0(hg.deductible), `counted above (the larger one${hg.capped ? ", limited to your contract profit" : ""})`)}
       </div>
@@ -435,6 +447,7 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
     }
     <p class="error" role="alert" id="homeMsg"></p>
   </form>`;
+  appendTaxPanels(root, { year: yk, y, est, cfg, today, homePct: hg.share, forms: allForms, actions: { ...actions, redraw: undefined }, redraw: () => actions.redraw?.() });
   root.querySelector("#homeOffice").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -453,6 +466,13 @@ export function renderTaxes(root, snap, cfg, prefs, setPrefs, actions, tip) {
   root.querySelectorAll(".tax-pct").forEach((inp) => (inp.onchange = () => actions.saveCfg?.({ taxPct: { ...pct, [inp.dataset.k]: inp.value === "" ? undefined : +inp.value } })));
   root.querySelectorAll(".biz").forEach((cb) => (cb.onchange = () => ((cb.disabled = true), actions.toggleBiz?.(cb.dataset.id, !cb.checked))));
 }
+
+// A year with forms but no synced transactions.
+const emptyYear = (y) => ({
+  contract: 0, contractCount: 0, otherIncome: 0, pay: 0, taxPaid: [], charity: 0, medical: 0, candidates: [],
+  mortgagePaid: { total: 0, count: 0 }, studentPaid: { total: 0, count: 0 }, interestIn: 0, dividendsIn: 0,
+  due: [`${y}-04-15`, `${y}-06-15`, `${y}-09-15`, `${y + 1}-01-15`],
+});
 
 // ---------- investments (Net worth tab) ----------
 
