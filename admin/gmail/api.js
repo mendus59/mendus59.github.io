@@ -1,6 +1,6 @@
 // Gmail REST calls made straight from this browser with a one-hour token (see owner.googleAccessToken).
 // Nothing here is stored: senders, subjects and bodies are read into memory only. What gets saved to Firestore is
-// decided by the callers (gmail.js keeps sender addresses you acted on; receipts.js keeps merchant, date, items, total).
+// decided by the callers (gmail.js keeps sender addresses you acted on; the daily job keeps receipt merchant, date, items, total).
 
 import * as owner from "../owner.js";
 
