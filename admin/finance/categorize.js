@@ -1,7 +1,9 @@
 // Category fixes applied to synced transactions before anything is counted:
 //   1. your per-charge choices (private/fin_tx_overrides → { tx: { "<id>": "<CATEGORY_CODE>" } }),
-//   2. Amazon charges matched to your Amazon order history (private/fin_amazon) and split by item rules
-//      (config amazonRules: [{ cat, match }], amazonDefault),
+//   2. Amazon charges matched to your Amazon order history (private/fin_amazon, plus Amazon order emails) and split by
+//      item rules (config amazonRules: [{ cat, match }], amazonDefault),
+//   2b. other charges matched to purchase receipts from Gmail (private/fin_receipts, from the Gmail receipt scan):
+//      the receipt's merchant and items feed the item rules and text rules,
 //   3. your text rules (config catRules: [{ cat, match }]) for everything else.
 // Categories are stored as codes like Plaid's (HOUSEHOLD, FOOD_AND_DRINK); EXCLUDED means "not spending".
 
@@ -104,18 +106,106 @@ function matchAmazon(charges, groups) {
   return match;
 }
 
-export function categorize(list, cfg, amazon, overrides) {
+// Amazon order emails found by the Gmail receipt scan stand in for orders missing from the uploaded history.
+// Their item prices exclude tax, so they're scaled to add up to the order total.
+function withEmailOrders(amazon, receipts) {
+  const orders = [...(amazon?.orders || [])];
+  const have = new Set(orders.map((o) => o.id));
+  for (const r of receipts || []) {
+    if (!r.amz || have.has(r.amz)) continue;
+    have.add(r.amz);
+    const sum = r.items.reduce((s, x) => s + x.v, 0);
+    const items = sum > 0 ? r.items.map((x) => ({ t: x.t, v: r2((x.v * r.total) / sum) })) : [{ t: "Amazon order", v: r.total }];
+    orders.push({ id: r.amz, date: r.d, items, email: true });
+  }
+  return orders;
+}
+
+const STOP = new Set(["the", "and", "inc", "llc", "com", "www", "mail", "email", "order", "orders", "receipt", "receipts", "team", "store", "shop", "online", "official", "your", "from", "for", "via", "pay", "payment", "payments", "service", "services", "co"]);
+const words = (s) => String(s || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w));
+const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// A charge descriptor names the receipt's merchant (by name or email domain).
+function sameMerchant(r, t) {
+  const text = textOf(t),
+    flat = squash(text);
+  const names = [...words(r.m), ...words(String(r.dom || "").split(".").slice(-2, -1)[0])];
+  return names.some((w) => text.includes(w)) || (squash(r.m).length >= 4 && flat.includes(squash(r.m)));
+}
+// Card processors that hide the real merchant; a matched receipt names it.
+export const isProcessor = (t) => /paypal|^sq \*|\bsq \*|square|stripe|venmo|google \*|apple\.com\/bill|\btst\*|toast|shopify|patreon/i.test(textOf(t));
+
+// Pairs other charges with email receipts: same amount, charged 3 days before to 10 days after the email, and either
+// the charge names the merchant or it's the only receipt with that amount in that window.
+function matchReceipts(charges, receipts) {
+  const pool = (receipts || []).filter((r) => !r.amz && r.total > 0);
+  const used = new Set(),
+    match = new Map();
+  for (const t of charges) {
+    const near = pool.filter((r) => !used.has(r) && Math.abs(r.total - t.amt) < 0.015 && days(r.d, t.d) >= -3 && days(r.d, t.d) <= 10);
+    if (!near.length) continue;
+    const named = near.filter((r) => sameMerchant(r, t));
+    const pick = (named.length ? named : near.length === 1 ? near : []).sort((a, b) => Math.abs(days(a.d, t.d)) - Math.abs(days(b.d, t.d)))[0];
+    if (pick) {
+      used.add(pick);
+      match.set(t.id, pick);
+    }
+  }
+  return match;
+}
+
+// Splits a charge across its items' categories in proportion to each one's share of the total.
+// itemCat(title) gives an item's category code, or "" for none (then `fallback` applies).
+function splitByItems(t, items, total, itemCat, fallback, extra) {
+  const parts = new Map();
+  for (const it of items) {
+    const c = itemCat(it) || fallback;
+    if (!parts.has(c)) parts.set(c, { v: 0, titles: [] });
+    parts.get(c).v += it.v;
+    parts.get(c).titles.push(it.t);
+  }
+  const entries = [...parts];
+  let left = t.amt;
+  return entries.map(([c, p], i) => {
+    const amt = i === entries.length - 1 ? r2(left) : r2((t.amt * p.v) / (total || 1));
+    left -= amt;
+    return { ...t, id: entries.length > 1 ? `${t.id}#${i}` : t.id, src: t.id, amt, items: p.titles, ...extra(c) };
+  });
+}
+
+export function categorize(list, cfg, amazon, overrides, receipts) {
   const fixes = overrides?.tx || {};
-  const groups = amazonGroups(amazon?.orders);
-  const stats = { amazonCharges: 0, matched: 0, unmatched: [] };
+  const groups = amazonGroups(withEmailOrders(amazon, receipts?.receipts));
+  const stats = { amazonCharges: 0, matched: 0, unmatched: [], receipts: 0, receiptMatched: 0 };
   const out = [];
   const sorted = [...list].sort((a, b) => a.d.localeCompare(b.d));
   const charges = groups.length ? sorted.filter((t) => !fixes[t.id] && isAmazon(t) && t.amt > 0) : [];
   const match = matchAmazon(charges, groups);
+  const rmatch = matchReceipts(sorted.filter((t) => !fixes[t.id] && !isAmazon(t) && t.amt > 0), receipts?.receipts);
+  stats.receipts = (receipts?.receipts || []).filter((r) => !r.amz).length;
+  stats.receiptMatched = rmatch.size;
+  const itemRule = (it) => {
+    if (it.c) return catCode(it.c);
+    const r = ruleFor(cfg.amazonRules, it.t.toLowerCase());
+    return r ? catCode(r.cat) : "";
+  };
   for (const t0 of sorted) {
     const t = { ...t0 };
     if (fixes[t.id]) {
       out.push({ ...t, c1: fixes[t.id], c2: undefined, via: "you" });
+      continue;
+    }
+    // A charge matched to an email receipt: the receipt names the merchant (behind PayPal, Square and the like)
+    // and its items; item rules split it, otherwise your text rules see the merchant and items too.
+    const r = rmatch.get(t.id);
+    if (r) {
+      const named = isProcessor(t) ? { ...t, m: r.m } : t;
+      const items = r.items.length ? r.items : [{ t: r.m, v: r.total }];
+      const rule = ruleFor(cfg.catRules, `${textOf(named)} ${r.m} ${items.map((x) => x.t).join(" ")}`.toLowerCase());
+      const fallback = rule ? catCode(rule.cat) : "";
+      const itemTotal = items.reduce((s, x) => s + x.v, 0);
+      out.push(
+        ...splitByItems(named, items, itemTotal, itemRule, fallback, (c) => ({ c1: c || t.c1, c2: c ? undefined : t.c2, via: "receipt", rcpt: r.m, rg: r.g })),
+      );
       continue;
     }
     // An Amazon charge matched to its order is categorized by its items; anything else by your text rules.
@@ -131,33 +221,10 @@ export function categorize(list, cfg, amazon, overrides) {
     stats.matched++;
     // Group the items by category, then split the charge in proportion to each group's share of the order
     // (for an order paid in several charges, each charge is split the same way).
-    const parts = new Map();
-    for (const it of g.items) {
-      const r = it.c ? { cat: it.c } : ruleFor(cfg.amazonRules, it.t.toLowerCase());
-      const c = r ? catCode(r.cat) : cfg.amazonDefault ? catCode(cfg.amazonDefault) : "";
-      if (!parts.has(c)) parts.set(c, { v: 0, titles: [] });
-      parts.get(c).v += it.v;
-      parts.get(c).titles.push(it.t);
-    }
-    const entries = [...parts];
-    let left = t.amt;
-    entries.forEach(([c, p], i) => {
-      const amt = i === entries.length - 1 ? r2(left) : r2((t.amt * p.v) / (g.total || 1));
-      left -= amt;
-      out.push({
-        ...t,
-        id: entries.length > 1 ? `${t.id}#${i}` : t.id,
-        src: t.id,
-        amt,
-        c1: c || t.c1,
-        c2: c ? `${c}_AMAZON` : t.c2,
-        items: p.titles,
-        order: g.order,
-        via: "amazon",
-      });
-    });
+    const dflt = cfg.amazonDefault ? catCode(cfg.amazonDefault) : "";
+    out.push(...splitByItems(t, g.items, g.total, itemRule, dflt, (c) => ({ c1: c || t.c1, c2: c ? `${c}_AMAZON` : t.c2, order: g.order, via: "amazon" })));
   }
-  // A per-charge choice can also target one part of a split Amazon charge.
+  // A per-charge choice can also target one part of a split charge.
   for (const t of out) if (t.src && t.id !== t.src && fixes[t.id]) Object.assign(t, { c1: fixes[t.id], c2: undefined, via: "you" });
   return { txs: out, amazon: stats };
 }

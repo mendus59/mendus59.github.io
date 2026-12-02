@@ -118,7 +118,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const acct = new Map(raw.accounts.map((a) => [a.id, a]));
   const role = (id) => (acct.has(id) ? roleOf(acct.get(id), cfg) : "unassigned");
   const isBank = (id) => acct.get(id)?.type === "depository";
-  const fixed = categorize(Object.values(raw.months).flat().filter((t) => acct.has(t.a)), cfg, raw.amazon, raw.overrides);
+  const fixed = categorize(Object.values(raw.months).flat().filter((t) => acct.has(t.a)), cfg, raw.amazon, raw.overrides, raw.receipts);
   const txs = fixed.txs;
   const notSpending = new Set([...cfg.notSpending, EXCLUDED]);
   const curKey = keyOf(now);

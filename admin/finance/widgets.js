@@ -466,7 +466,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   const allTx = keys.flatMap((k) => sp.tx?.[k] || []);
   const q = String(P.txQ || "").toLowerCase();
   const shown = allTx.filter((t) => (!P.txCat || t.cat === P.txCat) && (!q || `${t.n} ${(t.items || []).join(" ")} ${t.a}`.toLowerCase().includes(q)));
-  const VIA = { amazon: "Amazon order", rule: "your rule", you: "your fix" };
+  const VIA = { amazon: "Amazon order", receipt: "email receipt", rule: "your rule", you: "your fix" };
   $("#txList").innerHTML = shown.length
     ? `<div class="fin-scroll"><table class="viz-tbl tx-tbl"><tr><th>Date</th><th>Charge</th><th>Amount</th><th>Category</th></tr>${shown
         .slice(0, 200)

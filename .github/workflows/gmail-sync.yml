@@ -1,0 +1,44 @@
+# Gmail receipts for the finance dashboard: reads new purchase emails with a read-only Gmail key and saves merchant,
+# date, total and item names to the owner-only Firestore doc private/fin_receipts. Runs every morning, and when the
+# Gmail page (/admin/gmail/) links Gmail or asks for a scan. This repo is public, so the log shows only counts.
+# Setup: the Gmail page's Settings tab walks through it (OAuth client, GMAIL_CLIENT_SECRET secret).
+name: Gmail receipts
+
+on:
+  schedule:
+    - cron: "11 12 * * *" # about 4:11 AM Pacific, before the 4:41 finance sync
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "receipts (scan) or link (finish linking Gmail, then scan)"
+        type: choice
+        options: [receipts, link]
+        default: receipts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gmail-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/gmail
+            admin/gmail
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Scan receipts
+        run: node scripts/gmail/sync.mjs
+        env:
+          TASK: ${{ inputs.task || 'receipts' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GMAIL_CLIENT_SECRET: ${{ secrets.GMAIL_CLIENT_SECRET }}
