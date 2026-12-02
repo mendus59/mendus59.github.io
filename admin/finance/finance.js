@@ -385,13 +385,14 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, balances, property, amazon, overrides, receipts, ...txs] = await Promise.all([
+    const [accounts, debts, balances, property, amazon, overrides, taxForms, receipts, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
       readJsonDoc("fin_balances"),
       readJsonDoc("fin_property"),
       readJsonDoc("fin_amazon"),
       readJsonDoc("fin_tx_overrides"),
+      readJsonDoc("fin_taxforms"),
       readJsonDoc("fin_receipts"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
@@ -403,6 +404,7 @@ async function loadData() {
       amazon: amazon || null,
       receipts: receipts || null,
       overrides: overrides || { tx: {} },
+      taxForms: taxForms?.forms || [],
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
       syncedAt: index.syncedAt,
       status,
@@ -589,6 +591,15 @@ function renderTab(view) {
           await saveOverrides({ notBiz });
           draw();
         },
+        // Tax forms: only type, year, payer name and dollar boxes (taxes.js builds each record).
+        get taxForms() {
+          return state.live.taxForms || [];
+        },
+        saveTaxForms: async (forms) => {
+          await owner.writeDoc("private", "fin_taxforms", { json: JSON.stringify({ forms }) });
+          state.live.taxForms = forms;
+        },
+        redraw: () => draw(),
         keep: async (key) => {
           await saveOverrides({ seen: { ...(state.live.overrides?.seen || {}), [`sub:${key}`]: 1 } });
           draw();

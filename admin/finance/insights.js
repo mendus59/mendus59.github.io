@@ -282,6 +282,15 @@ export const WRITE_OFFS = [
 ];
 const TAX_PAYMENT = /\b(irs|us treasury|u\.s\. treasury|eftps|usataxpymt|tax pymt|estimated tax|franchise tax|dept of revenue|department of revenue)\b/i;
 
+// Payments on a kind of loan in year y: the bank side (Plaid's loan-payment category), else payments seen on the
+// loan account itself (money in lowers what's owed).
+function loanPaid(c, yt, y, code, subtype) {
+  const bank = yt.filter((t) => t.amt > 0 && t.c2 === `LOAN_PAYMENTS_${code}_PAYMENT`);
+  const onLoan = c.txs.filter((t) => t.d.slice(0, 4) === String(y) && t.amt < 0 && c.acct.get(t.a)?.type === "loan" && c.acct.get(t.a)?.subtype === subtype && c.role(t.a) !== "ignore");
+  const l = bank.length ? bank : onLoan;
+  return { total: r2(sum(l.map((t) => Math.abs(t.amt)))), count: l.length };
+}
+
 function taxReport(c) {
   const notBiz = c.raw.overrides?.notBiz || {};
   const mine = (t) => ["personal", "joint"].includes(c.role(t.a));
@@ -306,6 +315,11 @@ function taxReport(c) {
       otherIncome: r2(sum(c.other.filter((x) => inY(x.d)).map((x) => x.amt))),
       pay: r2(sum(c.pay.filter((x) => inY(x.d)).map((x) => x.amt))),
       taxPaid: yt.filter((t) => t.amt > 0 && TAX_PAYMENT.test(`${t.n} ${t.m || ""}`)).map((t) => ({ d: t.d, n: t.m || t.n, amt: r2(t.amt) })),
+      // For checking tax forms against what the banks saw.
+      mortgagePaid: loanPaid(c, yt, y, "MORTGAGE", "mortgage"),
+      studentPaid: loanPaid(c, yt, y, "STUDENT_LOAN", "student"),
+      interestIn: r2(-sum(c.txs.filter((t) => inY(t.d) && t.amt < 0 && t.c2 === "INCOME_INTEREST_EARNED" && c.role(t.a) !== "partner" && c.role(t.a) !== "ignore").map((t) => t.amt))),
+      dividendsIn: r2(-sum(c.txs.filter((t) => inY(t.d) && t.amt < 0 && t.c2 === "INCOME_DIVIDENDS" && c.role(t.a) !== "partner" && c.role(t.a) !== "ignore").map((t) => t.amt))),
       charity: r2(sum(yt.filter((t) => isSpend(t) && (t.c2 || "").startsWith("GOVERNMENT_AND_NON_PROFIT_DONATIONS")).map((t) => t.amt))),
       medical: r2(sum(yt.filter((t) => isSpend(t) && t.c1 === "MEDICAL").map((t) => t.amt))),
       candidates: candidates.sort((a, b) => b.d.localeCompare(a.d)),
