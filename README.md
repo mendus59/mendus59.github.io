@@ -198,7 +198,7 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
   their `List-Unsubscribe` header: one-click POST, an unsubscribe email, or a link to open. Only the senders acted on
   are saved (`private/gmail_state`).
 - **Daily receipt scan**: [`.github/workflows/gmail-sync.yml`](.github/workflows/gmail-sync.yml) runs
-  [`scripts/gmail/sync.mjs`](scripts/gmail/sync.mjs) with a read-only refresh token kept in `secret/gmail` (no browser can
+  [`scripts/gmail/sync.mjs`](scripts/gmail/sync.mjs) with a `gmail.modify` refresh token kept in `secret/gmail` (no browser can
   read it). It saves merchant, date, total and item names (parsed by [`admin/gmail/parse.js`](admin/gmail/parse.js)) to
   `private/fin_receipts`; the finance dashboard matches them to charges by amount and date and uses the items for
   categories. Needs the Gmail API enabled, the Firebase web OAuth client's ID saved on the page's Setup tab, and its

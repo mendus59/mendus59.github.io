@@ -1,4 +1,4 @@
-# Gmail receipts for the finance dashboard: reads new purchase emails with a read-only Gmail key and saves merchant,
+# Gmail receipts for the finance dashboard: files receipts into the Gmail "Receipts" label and saves merchant,
 # date, total and item names to the owner-only Firestore doc private/fin_receipts. Runs every morning, and when the
 # Gmail page (/admin/gmail/) links Gmail or asks for a scan. This repo is public, so the log shows only counts.
 # Setup: the Gmail page's Settings tab walks through it (OAuth client, GMAIL_CLIENT_SECRET secret).
