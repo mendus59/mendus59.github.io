@@ -163,13 +163,7 @@ function show(view) {
   for (const id of VIEWS) $(id).hidden = id !== view;
   // The Projects tab shows the featured picker above the project list (or the GitHub connect panel).
   if (view === "list" || view === "signin") $("featured").hidden = false;
-  $("tabs").hidden = view === "gate";
-  document.body.classList.toggle("on-dashboard", view === "dashboard");
-  const tab = view === "editor" || view === "signin" ? "list" : view;
-  for (const a of $("tabs").querySelectorAll("a")) {
-    if (a.dataset.view === tab) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  document.body.classList.toggle("on-dashboard", view === "dashboard"); // the nav bar (admin/nav.js) marks the tab
   $("publish-bar").hidden = !(dirty() && view === "list");
   if (!["gate", "signin", "editor"].includes(view)) state.view = view;
   window.scrollTo(0, 0);

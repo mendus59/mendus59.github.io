@@ -13,20 +13,32 @@
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
   <link rel="stylesheet" href="admin/gmail/gmail.css">
+  <script type="module" src="admin/nav.js"></script>
   <script type="module" src="admin/gmail/gmail.js"></script>
 </head>
 <body>
+  <nav class="admin-nav" aria-label="Admin">
+    <div class="wrap admin-nav-inner">
+      <a class="admin-nav-home" href="./">← patmendus.com</a>
+      <div class="admin-nav-links">
+        <a href="admin/#dashboard" data-nav="dashboard">Dashboard</a>
+        <a href="admin/#projects" data-nav="projects">Projects</a>
+        <a href="admin/apps/" data-nav="apps">Application Metrics</a>
+        <a href="admin/finance/" data-nav="finance">Finance</a>
+        <a href="admin/gmail/" data-nav="gmail">Gmail</a>
+      </div>
+      <button id="signout" class="btn btn-sm" type="button" hidden>Sign out</button>
+    </div>
+  </nav>
   <header class="site-header admin-header">
     <div class="wrap">
-      <a class="admin-home" href="./">← patmendus.com</a>
       <h1>Gmail</h1>
-      <p class="tagline">Unsubscribe, clean up, and match purchase receipts to the finance tab. <a href="admin/">Back to admin</a></p>
+      <p class="tagline">Unsubscribe, clean up, and match purchase receipts to the finance tab.</p>
       <nav id="tabs" class="admin-tabs" aria-label="Gmail sections" hidden>
         <a href="admin/gmail/#unsubscribe" data-view="unsubscribe">Unsubscribe</a>
         <a href="admin/gmail/#receipts" data-view="receipts">Receipts</a>
         <a href="admin/gmail/#cleanup" data-view="cleanup">Cleanup</a>
         <a href="admin/gmail/#settings" data-view="settings">Setup</a>
-        <button id="signout" class="btn btn-sm" type="button">Sign out</button>
       </nav>
     </div>
   </header>

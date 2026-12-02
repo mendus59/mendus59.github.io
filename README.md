@@ -110,7 +110,8 @@ since a removed card comes back on the next run.
 
 ## Admin panel
 
-[`/admin/`](https://patmendus.com/admin/) opens with **Sign in with Google**. Access is enforced by Firebase, not by
+[`/admin/`](https://patmendus.com/admin/) opens with **Sign in with Google**. Every admin page shares one nav bar pinned to the top (`.admin-nav` in each page, marked by
+[`admin/nav.js`](admin/nav.js)); to add a page, add a link there on each admin page. Access is enforced by Firebase, not by
 the page: [`admin/firestore.rules`](admin/firestore.rules) lets only the owner's account (by UID) read private data or
 change the featured picks. The web config in [`assets/firebase-config.js`](assets/firebase-config.js) is public by
 design. Signing in with any other account shows the rules with that account's UID filled in, which is how the owner
