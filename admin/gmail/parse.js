@@ -71,11 +71,15 @@ export function bodyText(payload) {
 
 // ---------- parsing ----------
 
-const MONEY = /(?:US\s?)?\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})|\d+\.\d{2})(?!\d)/g;
-const amounts = (line) => [...line.matchAll(MONEY)].map((m) => parseFloat(m[1].replace(/,/g, "")));
+// Bump when parsing changes, so the daily job re-reads emails it once found no receipt in.
+export const PARSER_VERSION = 2;
+
+// "$12.34", "US $12.34", "USD 12.34" or "12.34 USD".
+const MONEY = /(?:(?:US\s?)?\$|\bUSD)\s?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}|\d{1,3}(?:,\d{3})+|\d+)(?![\d.,]*\d)|(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s?USD\b/g;
+const amounts = (line) => [...line.matchAll(MONEY)].map((m) => parseFloat((m[1] || m[2]).replace(/,/g, "")));
 // Lines whose amount is the order total, best first.
 const TOTALS = [
-  /\b(grand total|order total|total charged|amount charged|amount paid|total paid|payment total|you paid|charged to|total amount|purchase total|transaction amount)\b/i,
+  /\b(grand total|order total|total charged|amount charged|amount paid|total paid|payment total|you paid|charged to|total amount|purchase total|transaction amount|total due|amount due|order amount|total cost|total price|payment amount|amount billed|total billed|paid today)\b/i,
   /^\s*total\b|\btotal\s*(\(.*\))?\s*[:\t$]/i,
   /\b(total|amount)\b/i,
 ];
@@ -133,7 +137,7 @@ export function parseReceipt(msg, headers) {
   const from = parseFrom(headers.from);
   const subject = headers.subject || "";
   const text = bodyText(msg.payload);
-  const lines = `${subject}\n${text}`.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 600);
+  const lines = `${subject}\n${text}`.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 4000);
   const total = r2(findTotal(lines));
   if (!(total > 0) || total > 50000) return null;
   const d = new Date(+msg.internalDate || Date.now()).toISOString().slice(0, 10);

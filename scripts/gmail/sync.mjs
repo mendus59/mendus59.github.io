@@ -10,12 +10,13 @@
 // saved, never email bodies. This repo is public, so the log shows only step names and counts, never contents.
 
 import { createSign } from "node:crypto";
-import { parseReceipt, RECEIPT_QUERY } from "../../admin/gmail/parse.js";
+import { parseReceipt, RECEIPT_QUERY, PARSER_VERSION } from "../../admin/gmail/parse.js";
 import { fileReceipts } from "../../admin/gmail/file.js";
 
 const env = process.env;
 const TASK = env.TASK || "receipts";
-const FIRST_DAYS = 400; // first scan reaches back this far; later scans only cover what's new
+const READ_DAYS = 1830; // receipt details are read for the last 5 years
+const READ_CAP = 4000; // emails read per run; a bigger backlog continues on the next run
 const KEEP_DAYS = 760; // matches the finance sync's 24 months of transactions
 const MAX_RECEIPTS = 4000;
 const FILE_DAYS = 1830; // the first filing into the Receipts label reaches back 5 years
@@ -149,43 +150,65 @@ async function receipts() {
     log("Can't file receipts: the Gmail link is read-only. Link again on the Gmail page.");
   }
 
-  const known = new Set(store.receipts.map((r) => r.g));
-  const since = store.scannedAt ? Math.ceil((Date.now() - new Date(store.scannedAt)) / 864e5) + 3 : FIRST_DAYS;
+  // Receipt details: every candidate email from the last 5 years that hasn't been read yet. Emails with no receipt in
+  // them are remembered (private/gmail_seen) so they aren't read again until the parser changes; emails that failed
+  // to load aren't, so the next run retries them. Each run reads up to READ_CAP, so a big backlog fills in over a few runs.
+  const years = Object.fromEntries(await Promise.all((store.years || []).map(async (y) => [y, (await readJson(`private/fin_receipts_${y}`))?.receipts || []])));
+  for (const r of store.receipts) (years[r.d.slice(0, 4)] ||= []).some((x) => x.g === r.g) || years[r.d.slice(0, 4)].push(r);
+  const known = new Set(Object.values(years).flat().map((r) => r.g));
+  const seenDoc = (await readJson("private/gmail_seen")) || {};
+  const seen = new Set(seenDoc.v === PARSER_VERSION ? seenDoc.ids || [] : []);
   const ids = [];
   let pageToken;
   do {
-    const r = await gmail("messages", { q: `newer_than:${Math.min(since, FIRST_DAYS)}d ${RECEIPT_QUERY}`, maxResults: 500, pageToken });
-    ids.push(...(r.messages || []).map((m) => m.id).filter((id) => !known.has(id)));
+    const r = await gmail("messages", { q: `newer_than:${READ_DAYS}d ${RECEIPT_QUERY}`, maxResults: 500, pageToken });
+    ids.push(...(r.messages || []).map((m) => m.id).filter((id) => !known.has(id) && !seen.has(id)));
     pageToken = r.nextPageToken;
-  } while (pageToken && ids.length < 3000);
-  log(`${ids.length} new possible receipts.`);
+  } while (pageToken);
+  const todo = ids.slice(0, READ_CAP);
+  log(`${ids.length} emails to read; reading ${todo.length} this run.`);
 
   const found = [];
-  for (let i = 0; i < ids.length; i += 5) {
-    const batch = await Promise.all(
-      ids.slice(i, i + 5).map(async (id) => {
+  const tally = { receipt: 0, none: 0, failed: 0 };
+  for (let i = 0; i < todo.length; i += 5) {
+    await Promise.all(
+      todo.slice(i, i + 5).map(async (id) => {
         try {
           const m = await gmail(`messages/${id}`, { format: "full", fields: "id,internalDate,payload" });
           const h = {};
           for (const x of m.payload?.headers || []) h[x.name.toLowerCase()] = x.value;
-          return parseReceipt(m, h);
+          const r = parseReceipt(m, h);
+          if (r) found.push(r), tally.receipt++;
+          else seen.add(id), tally.none++;
         } catch {
-          return null;
+          tally.failed++;
         }
       }),
     );
-    found.push(...batch.filter(Boolean));
-    await new Promise((r) => setTimeout(r, 200)); // ~25 reads a second, well under Gmail's per-user limit
+    await new Promise((r) => setTimeout(r, 250)); // stays near 15 reads a second, well under Gmail's per-user limit
+  }
+  log(`Read ${todo.length}: ${tally.receipt} receipts, ${tally.none} without a total, ${tally.failed} failed (retried next run).`);
+
+  // Every receipt goes in its year's doc (private/fin_receipts_YYYY); the main doc keeps the last ~2 years, which is
+  // all the finance tab can match against its 24 months of card charges.
+  for (const r of found) (years[r.d.slice(0, 4)] ||= []).push(r);
+  for (const [y, list] of Object.entries(years)) {
+    list.sort((a, b) => a.d.localeCompare(b.d));
+    while (JSON.stringify(list).length > 900000) list.splice(0, 50);
+    await writeJson(`private/fin_receipts_${y}`, { receipts: list });
   }
   const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
-  store.receipts = [...store.receipts, ...found].filter((r) => r.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d)).slice(-MAX_RECEIPTS);
+  store.receipts = Object.values(years).flat().filter((r) => r.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d)).slice(-MAX_RECEIPTS);
+  while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
+  store.years = Object.keys(years).sort();
+  store.count = Object.values(years).reduce((n, l) => n + l.length, 0);
+  store.backlog = ids.length - todo.length;
   store.scannedAt = new Date().toISOString();
   store.by = "daily";
-  // Firestore caps a document at 1 MiB; drop the oldest receipts if this one would be close.
-  while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
   await writeJson("private/fin_receipts", store);
-  log(`Saved ${found.length} receipts (${store.receipts.length} total).`);
-  return { added: found.length, total: store.receipts.length, ...filing };
+  await writeJson("private/gmail_seen", { v: PARSER_VERSION, ids: [...seen] });
+  log(`Saved ${found.length} receipts (${store.count} total, ${store.backlog} emails left for later runs).`);
+  return { added: found.length, total: store.count, backlog: store.backlog, ...filing };
 }
 
 // ---------- run ----------

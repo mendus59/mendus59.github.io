@@ -9,7 +9,6 @@
 import * as owner from "../owner.js";
 import * as gm from "./api.js";
 import { scanSenders, unsubscribe } from "./senders.js";
-import { scanReceipts } from "./receipts.js";
 import { KEEP_RECEIPTS } from "./parse.js";
 import { fileReceipts, LABEL } from "./file.js";
 import { FIREBASE_CONFIG } from "../../assets/firebase-config.js";
@@ -27,6 +26,9 @@ const state = {
   config: {},
   status: null,
   receipts: null,
+  rcYear: null,
+  rcYears: {},
+  rcQuery: "",
   senders: null,
   kind: "promo",
   picked: new Set(),
@@ -96,7 +98,7 @@ async function runAndWait(task, progress) {
   const started = Date.now();
   await startWorkflow(task);
   progress("Waiting for GitHub to start…");
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 240; i++) {
     await new Promise((r) => setTimeout(r, 4000));
     const st = await readJsonDoc("gmail_status");
     const begun = st && new Date(st.startedAt).getTime() > started - 30000;
@@ -368,6 +370,8 @@ function drawReceipts() {
   const root = $("receipts");
   const st = state.status;
   const list = state.receipts?.receipts || [];
+  const years = [...new Set([...(state.receipts?.years || []), ...list.map((r) => r.d.slice(0, 4))])].sort().reverse();
+  if (!state.rcYear || !years.includes(state.rcYear)) state.rcYear = years[0];
   const linked = st && st.state === "ok" && !st.skipped;
   const ready = !!state.config.clientId;
   root.innerHTML = `
@@ -383,27 +387,22 @@ function drawReceipts() {
               ? `Receipts label kept up to date, last ${esc(fmtIso(state.receipts.filedAt))}${st?.filed != null ? ` (${plural(st.filed, "email")} filed${st.untrashed ? `, ${st.untrashed} taken out of Trash` : ""})` : ""}.`
               : `Receipts haven't been filed into the ${LABEL} label yet. The first run looks back 5 years.`
         }</li>
-        <li>${plural(list.length, "receipt")} saved${state.receipts?.scannedAt ? `, through ${esc(fmtIso(state.receipts.scannedAt))}` : ""}.</li>
+        <li>${plural(state.receipts?.count ?? list.length, "receipt")} saved${state.receipts?.scannedAt ? `, last scan ${esc(fmtIso(state.receipts.scannedAt))}` : ""}.${state.receipts?.backlog ? ` ${plural(state.receipts.backlog, "older email")} still to read; each run (daily or Scan now) reads up to 4,000.` : ""}</li>
       </ul>
       <div class="btn-row gm-mt">
         <button class="btn${linked ? "" : " btn-primary"}" id="rcLink" type="button"${ready ? "" : " disabled"}>${linked ? "Link again" : "Link Gmail for the daily scan"}</button>
         <button class="btn" id="rcRun" type="button"${linked ? "" : " disabled"}>Scan now</button>
-        <button class="btn" id="rcLocal" type="button" title="Uses this tab's Gmail connection instead of the daily job">Scan in this browser</button>
         <button class="btn" id="rcFile" type="button" title="Uses this tab's Gmail connection">File 5 years of receipts now</button>
       </div>
       ${ready ? "" : `<p class="muted gm-sub">Finish the <a href="admin/gmail/#settings">Setup</a> steps first.</p>`}
       <p id="rcMsg" role="status"></p>
     </div>
     ${
-      list.length
-        ? `<div class="panel"><h2 class="gm-h">Latest receipts</h2><div class="gm-scroll"><table class="gm-tbl"><thead><tr><th>Date</th><th>Merchant</th><th>Items</th><th>Total</th><th></th></tr></thead><tbody>${list
-            .slice(-60)
-            .reverse()
-            .map(
-              (r) =>
-                `<tr><td class="nw">${esc(fmtIso(r.d))}</td><td>${esc(r.m)}${r.amz ? ' <span class="gm-pill">Amazon order</span>' : ""}</td><td><small>${esc(r.items.map((x) => x.t).slice(0, 4).join("; ")) || '<span class="muted">none found</span>'}${r.items.length > 4 ? ` +${r.items.length - 4}` : ""}</small></td><td>${money(r.total)}</td><td><a class="btn btn-sm" href="${esc(gm.openUrl(r.g))}" target="_blank" rel="noopener noreferrer">Open</a></td></tr>`,
-            )
-            .join("")}</tbody></table></div><p class="muted gm-sub">Totals and items are read from the email text, so an odd layout can be missed or misread. The finance tab only pairs a receipt with a charge of the same amount.</p></div>`
+      years.length
+        ? `<div class="panel"><div class="gm-top"><h2 class="gm-h">Receipts</h2><div class="gm-controls"><label>Year <select id="rcYear">${years
+            .map((y) => `<option${y === state.rcYear ? " selected" : ""}>${esc(y)}</option>`)
+            .join("")}</select></label><label><input id="rcQ" type="search" placeholder="Search merchant, item or amount" value="${esc(state.rcQuery || "")}"></label></div></div>
+            <p class="muted gm-sub" id="rcSum"></p><div class="gm-scroll"><table class="gm-tbl"><thead><tr><th>Date</th><th>Merchant</th><th>Items</th><th>Total</th><th></th></tr></thead><tbody id="rcRows"></tbody></table></div><p class="muted gm-sub">Totals and items are read from the email text, so an odd layout can be missed or misread. Every receipt email, read or not, is in the ${LABEL} label in Gmail.</p></div>`
         : ""
     }`;
 
@@ -437,20 +436,20 @@ function drawReceipts() {
       drawReceipts();
       setMsg("rcMsg", `Filed ${plural(r.filed, "email")} into the ${LABEL} label${r.untrashed ? ` and took ${r.untrashed} out of Trash` : ""}. Find them under ${LABEL} in Gmail's sidebar.`);
     });
-  $("rcLocal").onclick = () =>
-    withGmail("rcMsg", async () => {
-      $("rcLocal").disabled = true;
-      const store = (await readJsonDoc("fin_receipts")) || { receipts: [] };
-      const known = new Set(store.receipts.map((r) => r.g));
-      const { receipts, looked } = await scanReceipts(400, known, (t) => setMsg("rcMsg", t));
-      store.receipts = [...store.receipts, ...receipts].sort((a, b) => a.d.localeCompare(b.d)).slice(-4000);
-      while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
-      store.browserAt = new Date().toISOString();
-      await writeJsonDoc("fin_receipts", store);
-      state.receipts = store;
+  const yearSel = $("rcYear");
+  if (yearSel)
+    yearSel.onchange = async () => {
+      state.rcYear = yearSel.value;
+      await loadYear(state.rcYear);
       drawReceipts();
-      setMsg("rcMsg", `Read ${plural(looked, "new email")}; saved ${plural(receipts.length, "receipt")}.`);
-    });
+    };
+  if ($("rcQ"))
+    $("rcQ").oninput = (e) => {
+      state.rcQuery = e.target.value;
+      drawReceiptRows();
+    };
+  drawReceiptRows();
+  if (state.rcYear && !state.rcYears[state.rcYear]) loadYear(state.rcYear).then(drawReceiptRows);
 }
 
 async function runReceipts(task) {
@@ -459,12 +458,36 @@ async function runReceipts(task) {
     const st = await runAndWait(task, (t) => setMsg("rcMsg", t));
     state.status = st;
     state.receipts = await readJsonDoc("fin_receipts");
+    state.rcYears = {};
     drawReceipts();
-    if (st.state === "ok") setMsg("rcMsg", task === "link" ? `Gmail linked. Saved ${plural(st.added || 0, "receipt")}.` : `Saved ${plural(st.added || 0, "new receipt")}.`);
+    if (st.state === "ok") setMsg("rcMsg", task === "link" ? `Gmail linked. Saved ${plural(st.added || 0, "receipt")}.` : `Saved ${plural(st.added || 0, "new receipt")}.${st.backlog ? ` ${plural(st.backlog, "older email")} left; press Scan now again or let the daily run continue.` : ""}`);
     else setMsg("rcMsg", st.message || "The scan failed. See the Actions tab.", true);
   } catch (err) {
     setMsg("rcMsg", err.message || String(err), true);
   }
+}
+
+// One year's receipts (private/fin_receipts_YYYY, written by the daily job), cached for this visit.
+async function loadYear(y) {
+  if (!y || state.rcYears[y]) return;
+  const doc = await readJsonDoc(`fin_receipts_${y}`).catch(() => null);
+  state.rcYears[y] = doc?.receipts || (state.receipts?.receipts || []).filter((r) => r.d.startsWith(y));
+}
+
+function drawReceiptRows() {
+  const body = $("rcRows");
+  if (!body) return;
+  const all = state.rcYears[state.rcYear] || (state.receipts?.receipts || []).filter((r) => r.d.startsWith(state.rcYear || ""));
+  const q = (state.rcQuery || "").trim().toLowerCase();
+  const rows = all.filter((r) => !q || `${r.m} ${r.dom} ${r.items.map((x) => x.t).join(" ")} ${r.total.toFixed(2)}`.toLowerCase().includes(q)).slice().reverse();
+  $("rcSum").textContent = `${plural(rows.length, "receipt")}, ${money(rows.reduce((s, r) => s + r.total, 0))} in all.`;
+  body.innerHTML = rows
+    .slice(0, 500)
+    .map(
+      (r) =>
+        `<tr><td class="nw">${esc(fmtIso(r.d))}</td><td>${esc(r.m)}${r.amz ? ' <span class="gm-pill">Amazon order</span>' : ""}</td><td><small>${esc(r.items.map((x) => x.t).slice(0, 4).join("; ")) || '<span class="muted">none found</span>'}${r.items.length > 4 ? ` +${r.items.length - 4}` : ""}</small></td><td>${money(r.total)}</td><td><a class="btn btn-sm" href="${esc(gm.openUrl(r.g))}" target="_blank" rel="noopener noreferrer">Open</a></td></tr>`,
+    )
+    .join("") + (rows.length > 500 ? `<tr><td colspan="5" class="muted">Showing 500 of ${rows.length}. Search to narrow it down.</td></tr>` : "");
 }
 
 // Back from Google's consent screen with ?code=…: hand the code to the workflow, which swaps it for the key.
