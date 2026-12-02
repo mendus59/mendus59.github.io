@@ -33,11 +33,28 @@ export class GmailError extends Error {
 export function explain(err) {
   const m = `${err?.reason || ""} ${err?.message || err || ""}`;
   if (/accessNotConfigured|has not been used|is disabled|SERVICE_DISABLED/i.test(m)) return { setup: "api", text: "The Gmail API is turned off for your Firebase project." };
+  if (/quota|rateLimit|RESOURCE_EXHAUSTED/i.test(m)) return { text: "Gmail is still asking to slow down. Wait a minute and try again." };
   if (/insufficient|ACCESS_TOKEN_SCOPE_INSUFFICIENT|PERMISSION_DENIED/i.test(m)) return { setup: "scope", text: "Google didn't grant Gmail access. Connect again and leave the Gmail box ticked." };
   if (/access_denied|blocked|popup-closed|cancelled-popup|user-cancelled/i.test(m)) return { setup: "consent", text: "The Google window was closed or blocked." };
   if (err?.status === 401) return { setup: "expired", text: "The Gmail connection expired. Connect again." };
   return { text: err?.message || String(err) };
 }
+
+// Gmail allows 250 quota units a second per user (15,000 a minute). Reads cost 5, batchModify 50, send 100.
+// Calls are spaced to stay near 150 units a second, so a big scan runs steadily instead of hitting the limit.
+const UNITS_PER_SEC = 150;
+const COST = (path, method) => (/batchModify/.test(path) ? 50 : /send$/.test(path) ? 100 : method === "POST" ? 10 : 5);
+let nextSlot = 0;
+async function throttle(units) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + (units / UNITS_PER_SEC) * 1000;
+  if (at > now) await sleep(at - now);
+}
+// Shown while waiting out Gmail's per-minute limit (set by the page).
+export let onWait = () => {};
+export const setOnWait = (fn) => (onWait = fn || (() => {}));
+const isQuota = (status, reason, msg) => status === 429 || (status === 403 && /rateLimit|quota|RESOURCE_EXHAUSTED/i.test(`${reason} ${msg}`));
 
 export async function api(path, { method = "GET", body, query } = {}) {
   if (!token) throw new GmailError(401, "noToken", "Connect Gmail first.");
@@ -47,6 +64,7 @@ export async function api(path, { method = "GET", body, query } = {}) {
     else if (v !== undefined && v !== "") url.searchParams.set(k, v);
   }
   for (let attempt = 0; ; attempt++) {
+    await throttle(COST(path, method));
     const res = await fetch(url, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
@@ -55,9 +73,11 @@ export async function api(path, { method = "GET", body, query } = {}) {
     if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
     const j = await res.json().catch(() => ({}));
     const reason = j?.error?.errors?.[0]?.reason || j?.error?.status || "";
-    // Gmail allows about 50 reads a second per user; back off and retry when it says slow down.
-    if ((res.status === 429 || /rateLimit/i.test(reason)) && attempt < 5) {
-      await sleep(800 * 2 ** attempt);
+    // Over the per-minute limit anyway (another app, or several tabs): pause everything, then retry.
+    if (isQuota(res.status, reason, j?.error?.message) && attempt < 6) {
+      const wait = Math.min(65000, 10000 * (attempt + 1));
+      nextSlot = Math.max(nextSlot, Date.now() + wait);
+      onWait(Math.round(wait / 1000));
       continue;
     }
     if (res.status === 401) disconnect();
@@ -90,7 +110,7 @@ export async function pool(items, limit, fn, onDone = () => {}) {
         try {
           out[i] = await fn(items[i], i);
         } catch (err) {
-          if (err?.status === 401 || err?.status === 403) throw err;
+          if (err?.status === 401 || (err?.status === 403 && !isQuota(403, err.reason, err.message))) throw err;
           out[i] = null;
         }
         onDone(++done);
