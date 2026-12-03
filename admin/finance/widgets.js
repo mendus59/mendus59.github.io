@@ -270,7 +270,8 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
       <div id="bills"></div>
     </div>
   </div>
-  <p class="fin-note">Subscriptions and bills are inferred from charges that repeat over more than 30 days. Upcoming dates are projections, not statements from the biller.</p>
+  <div class="panel" id="renewals"></div>
+  <p class="fin-note">Subscriptions and bills are inferred from charges that repeat over more than 30 days, and from email receipts (5 years of them) that repeat monthly, quarterly or yearly, which catches yearly renewals your bank history is too short to show. Upcoming dates are projections, not statements from the biller.</p>
 
   <div class="panel">
     <div class="viz-head"><h2 class="fin-h">Budget · ${esc(spanTxt)}</h2>
@@ -484,7 +485,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
         .slice(0, 200)
         .map(
           (t) => `<tr${t.rc ? ' class="has-rc"' : ""}><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${rcPill(t)}${t.svc ? ` <span class="fin-pill svc-pill">via ${esc(t.svc)}</span>` : ""}${t.rc?.sub ? ' <span class="fin-pill sub-pill">subscription</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}${t.u ? ` <span class="fin-pill odd-pill" title="${esc(t.u)}">unusual</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.rc?.s ? ` · “${esc(t.rc.s)}”` : ""}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
-          <td><input class="tx-cat" list="catOptions" data-tx="${esc(t.id)}" data-name="${esc(t.n)}" value="${esc(t.cat)}" aria-label="Category for ${esc(t.n)}"${actions.setCategory ? "" : " disabled"}><div class="tx-rule" hidden></div></td></tr>`,
+          <td><input class="tx-cat" list="catOptions" data-tx="${esc(t.id)}" data-name="${esc(t.n)}" value="${esc(t.cat)}" aria-label="Category for ${esc(t.n)}"${actions.setCategory ? "" : " disabled"}><div class="tx-rule" hidden></div>${t.amt > 0 && actions.markTx ? `<select class="tx-rep" data-src="${esc(t.src || t.id)}" aria-label="Does ${esc(t.n)} repeat?">${opts([["", t.rep ? "Not repeating" : "↻ Repeats?"], ["monthly", "↻ Monthly"], ["quarterly", "↻ Every 3 months"], ["annual", "↻ Yearly"]], t.rep || "")}</select>` : ""}</td></tr>`,
         )
         .join("")}</table></div>${shown.length > 200 ? `<p class="fin-note">Showing 200 of ${shown.length}. Search to narrow it down.</p>` : ""}`
     : `<p class="muted">No transactions match.</p>`;
@@ -513,10 +514,95 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     }),
   );
 
+  $("#txList").querySelectorAll(".tx-rep").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      sel.disabled = true;
+      actions.markTx(sel.dataset.src, sel.value || null);
+    }),
+  );
+
+  // Upcoming renewals
+  drawRenewals($("#renewals"), snap, actions);
+
   // Filters
   root.querySelectorAll("[data-p]").forEach((el) =>
     el.addEventListener("change", () => setPrefs({ [el.dataset.p]: el.type === "number" ? +el.value : el.value })),
   );
+}
+
+const FREQ_NAME = { weekly: "weekly", monthly: "monthly", quarterly: "every 3 months", annual: "yearly" };
+// A menu to correct a found subscription: another frequency, or not a subscription. Manual ones get "Remove".
+export function subFixSelect(r, actions) {
+  if (!actions?.setSub) return "";
+  if (r.manual) return `<button type="button" class="btn btn-sm" data-unman="${esc(r.manualId || r.key.slice(4))}">Remove</button>`;
+  if (r.onlyNotice) return "";
+  return `<select class="sub-fix" data-key="${esc(r.key)}" aria-label="Correct ${esc(r.name)}">${opts(
+    [["", "Correct…"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Yearly"], ["bill", "It's a bill"], ["subscription", "It's a subscription"], ["off", "Not a subscription"], ...(r.fixed ? [["reset", "Back to automatic"]] : [])].filter(([v]) => v !== r.freq),
+    "",
+  )}</select>`;
+}
+export function wireSubFix(root, actions) {
+  root.querySelectorAll(".sub-fix").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      const v = sel.value;
+      if (!v) return;
+      sel.disabled = true;
+      actions.setSub(sel.dataset.key, v === "reset" ? null : v === "off" ? { off: 1 } : v === "bill" || v === "subscription" ? { kind: v } : { freq: v });
+    }),
+  );
+  root.querySelectorAll("[data-unman]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.removeManual(b.dataset.unman))));
+}
+
+// Upcoming renewals: the next 60 days, ones that didn't come when expected, and renewal or trial emails for services
+// not found otherwise. Plus adding a subscription by hand and bringing back ones marked "not a subscription".
+function drawRenewals(el, snap, actions) {
+  const list = snap.renewals;
+  if (!list) return void (el.innerHTML = `<h2 class="fin-h">Upcoming renewals</h2>${noData("renewals")}`);
+  const today = new Date().toISOString().slice(0, 10);
+  const inDays = (d) => Math.round((new Date(`${d}T12:00:00`) - new Date(`${today}T12:00:00`)) / 864e5);
+  const when = (r) => (r.missed ? `<span class="fin-pill odd-pill" title="Expected ${esc(fmtDate(r.d))} and not seen yet">missed</span>` : inDays(r.d) <= 0 ? "today" : inDays(r.d) === 1 ? "tomorrow" : `in ${inDays(r.d)} days`);
+  const tags = (r) =>
+    `${subTags(r)}${r.likely ? ' <span class="fin-pill svc-pill" title="One charge from a service that usually bills yearly. Correct it if it isn\'t.">likely yearly</span>' : ""}${r.manual ? ' <span class="fin-pill svc-pill">added by you</span>' : ""}${r.marked ? ' <span class="fin-pill svc-pill">marked by you</span>' : ""}${
+      r.notice ? ` <a class="fin-pill rc-pill" href="${esc(receiptUrl(r.notice.g))}" target="_blank" rel="noopener noreferrer" title="${esc(r.notice.s || "")}">✉ ${r.notice.kind === "trial" ? "trial ending" : r.notice.kind === "price" ? "price change" : "renewal notice"}</a>` : ""
+    }`;
+  const rows = list
+    .map(
+      (r) =>
+        `<tr${r.missed ? ' class="missed-row"' : ""}><td class="nw">${esc(fmtDate(r.d))}<small class="muted tx-sub">${when(r)}</small></td><td>${esc(r.name)}${tags(r)}<small class="muted tx-sub">${esc(r.kind === "trial" ? "trial ends" : FREQ_NAME[r.freq] || r.freq || "")}${r.kind === "bill" ? " · bill" : ""}</small></td>${cell(r.amount ? money(r.amount) + (r.was ? `<small class="muted tx-sub">was ${money(r.was)}</small>` : "") : "—")}<td>${subFixSelect(r, actions)}</td></tr>`,
+    )
+    .join("");
+  const yearly = list.filter((r) => !r.missed && (r.freq === "annual" || r.freq === "quarterly"));
+  el.innerHTML = `<div class="viz-head"><h2 class="fin-h">Upcoming renewals</h2>${actions.addManual ? '<button type="button" class="btn btn-sm" id="addSub">Add a subscription</button>' : ""}</div>
+    <p class="muted fin-sub">Next 60 days${yearly.length ? `, including ${yearly.length} yearly or quarterly renewal${yearly.length === 1 ? "" : "s"} (${money(sum(yearly.map((r) => r.amount)))})` : ""}. You get an alert a week before a yearly, quarterly or trial renewal, and when one doesn't show up.</p>
+    <form id="subForm" class="stack-form" hidden>
+      <div class="budget-grid">
+        <label>Name<input name="name" required maxlength="60"></label>
+        <label>Amount<input name="amount" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+        <label>How often<select name="freq">${opts([["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Yearly"]], "annual")}</select></label>
+        <label>Next charge<input name="next" type="date" required value="${today}"></label>
+        <label>Kind<select name="kind">${opts([["subscription", "Subscription"], ["bill", "Bill"]], "subscription")}</select></label>
+      </div>
+      <div class="btn-row"><button class="btn btn-primary" type="submit">Add</button><button class="btn" type="button" data-cancel>Cancel</button></div>
+    </form>
+    ${list.length ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>When</th><th>Name</th><th>Amount</th><th></th></tr>${rows}</table></div>` : '<p class="muted">Nothing expected in the next 60 days.</p>'}
+    ${
+      snap.hiddenSubs?.length && actions.setSub
+        ? `<details class="fin-sub"><summary>Marked not a subscription (${snap.hiddenSubs.length})</summary>${snap.hiddenSubs.map((h) => `<div class="btn-row">${esc(h.name)} <button type="button" class="btn btn-sm" data-unhide="${esc(h.key)}">Bring back</button></div>`).join("")}</details>`
+        : ""
+    }
+    <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Use "Correct…" when one is wrong, ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
+  wireSubFix(el, actions);
+  el.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.unhide, null))));
+  const form = el.querySelector("#subForm");
+  const add = el.querySelector("#addSub");
+  if (add) add.onclick = () => (form.hidden = !form.hidden);
+  form.querySelector("[data-cancel]").onclick = () => (form.hidden = true);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    form.querySelector("button[type=submit]").disabled = true;
+    actions.addManual({ name: String(f.get("name")).trim(), amount: +f.get("amount"), freq: f.get("freq"), next: f.get("next"), kind: f.get("kind") });
+  };
 }
 
 // A link to the email receipt behind a charge, titled with what the email said.
@@ -530,7 +616,7 @@ export function rcPill(t) {
 }
 // Tags for a subscription or bill: the payment service it goes through and a link to its latest email receipt.
 export function subTags(r) {
-  return `${r.via ? ` <span class="fin-pill svc-pill">via ${esc(r.via)}</span>` : ""}${
+  return `${r.via ? ` <span class="fin-pill svc-pill">via ${esc(r.via)}</span>` : ""}${r.fromEmail ? ' <span class="fin-pill sub-pill" title="Found from repeating email receipts; your bank history is too short to show it repeating.">from email</span>' : ""}${
     r.g ? ` <a class="fin-pill rc-pill" href="${esc(receiptUrl(r.g))}" target="_blank" rel="noopener noreferrer" title="${esc(`${r.receipts} email receipt${r.receipts === 1 ? "" : "s"}${r.rsub ? ", reading like a subscription" : ""}. Opens the latest in Gmail.`)}">✉ ${r.receipts}</a>` : ""
   }`;
 }

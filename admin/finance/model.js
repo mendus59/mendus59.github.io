@@ -3,9 +3,9 @@
 // No numbers live in this file: the defaults below are placeholders until the owner saves Settings.
 
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
-import { categorize, EXCLUDED, processorOf } from "./categorize.js";
+import { categorize, EXCLUDED, processorOf, receiptSeries, KNOWN_YEARLY } from "./categorize.js";
 import { unusualCharges, balanceSwings } from "./outliers.js";
-import { insights } from "./insights.js";
+import { insights, addMonthsDay } from "./insights.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -458,7 +458,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     spending.tx[k] = listed
       .filter((t) => t.d.slice(0, 7) === k)
       .sort((a, b) => b.d.localeCompare(a.d))
-      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p, u: oddWhy.get(t.id), ...(t.rc ? { rc: t.rc } : {}), ...(t.svc ? { svc: t.svc } : {}) }));
+      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p, u: oddWhy.get(t.id), ...(t.rc ? { rc: t.rc } : {}), ...(t.svc ? { svc: t.svc } : {}), src: t.src || t.id, ...(raw.overrides?.subTx?.[t.src || t.id] ? { rep: raw.overrides.subTx[t.src || t.id] } : {}) }));
   spending.amazon = { ...fixed.amazon, orders: raw.amazon?.orders?.length || 0 };
 
   // Recurring: the same merchant charged at a steady interval over more than 30 days. Charges through PayPal, Apple and
@@ -515,6 +515,160 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       ...(rsub ? { rsub: 1 } : {}),
     });
   }
+
+  // Subscriptions in email receipts (5 years): adds the ones the bank history is too short to show repeating, often
+  // quarterly and yearly ones, and fills in receipt links on the ones already found.
+  const squashName = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const txByReceipt = new Map();
+  for (const t of txs) if (t.rc?.g && !t.rc.inf && t.amt > 0) txByReceipt.set(t.rc.g, t);
+  for (const s of receiptSeries(raw.receipts?.receipts, today)) {
+    const have = recurring.find((r) => {
+      const n = squashName(r.name);
+      return n === s.key || (n.length >= 5 && (n.startsWith(s.key) || s.key.startsWith(n))) || r.hist.some((h) => s.hist.some((x) => txByReceipt.get(x.g)?.src === h.id || txByReceipt.get(x.g)?.id === h.id));
+    });
+    if (have) {
+      if (!have.g) Object.assign(have, { g: s.g, receipts: s.receipts });
+      if (s.rsub) have.rsub = 1;
+      if (have.kind === "bill" || !s.rsub) continue;
+      have.kind = "subscription";
+      continue;
+    }
+    // Only subscriptions paid from accounts in this view: the charge behind the latest receipt that matched one, if any.
+    const charged = s.hist.map((x) => txByReceipt.get(x.g)).filter(Boolean).at(-1);
+    if (charged && !scopeRoles.includes(role(charged.a))) continue;
+    const c1 = charged?.c1 && !notSpending.has(charged.c1) ? charged.c1 : s.hint?.c1 || "";
+    const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(c1) || /INSURANCE/.test(s.hint?.c2 || charged?.c2 || "");
+    recurring.push({
+      name: s.name, amount: r2(s.amount), kind: billish ? "bill" : "subscription", freq: s.freq, next: s.next, cat: pretty(c1), whose: charged && role(charged.a) === "joint" ? "joint" : "personal",
+      key: `rc:${s.key}`, a: charged?.a, src: charged ? charged.src || charged.id : undefined,
+      hist: s.hist.map((x) => ({ d: x.d, amt: r2(x.amt), id: txByReceipt.get(x.g)?.src || txByReceipt.get(x.g)?.id || `rc:${x.g}` })),
+      ...(s.via ? { via: s.via } : {}), g: s.g, receipts: s.receipts, ...(s.rsub ? { rsub: 1 } : {}), fromEmail: 1,
+    });
+  }
+
+  // ---- your marks, known yearly services, renewal notices, missed renewals ----
+  const ov = raw.overrides || {};
+  const STEP = { weekly: [0, 7], monthly: [1, 0], quarterly: [3, 0], annual: [12, 0] };
+  const GRACE = { weekly: 2, monthly: 4, quarterly: 10, annual: 15 };
+  const plusDays = (d, n) => new Date(new Date(`${d}T12:00:00`).getTime() + n * 864e5).toISOString().slice(0, 10);
+  const stepFrom = (d, freq, k = 1) => (STEP[freq][0] ? addMonthsDay(d, STEP[freq][0] * k) : plusDays(d, 7 * k));
+  // The first renewal on or after a few days ago.
+  const roll = (d, freq) => {
+    let n = d;
+    for (let i = 0; i < 600 && n < plusDays(today, -3); i++) n = stepFrom(n, freq);
+    return n;
+  };
+  const sameName = (a, b) => {
+    const x = squashName(a),
+      y = squashName(b);
+    return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x))));
+  };
+  const inRecurring = (id) => recurring.find((r) => r.hist.some((h) => h.id === id));
+  // Charges you marked as repeating (Transactions → ↻).
+  for (const [id, freq] of Object.entries(ov.subTx || {})) {
+    if (!STEP[freq]) continue;
+    const t = txs.find((x) => (x.src || x.id) === id);
+    if (!t) continue;
+    const have = inRecurring(id);
+    if (have) {
+      Object.assign(have, { freq, next: roll(stepFrom(have.hist.at(-1).d, freq), freq), marked: 1 });
+      continue;
+    }
+    recurring.push({
+      name: t.m || t.n, amount: r2(Math.abs(t.amt)), kind: ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(t.c1) || /INSURANCE/.test(t.c2 || "") ? "bill" : "subscription", freq, next: roll(stepFrom(t.d, freq), freq), cat: pretty(t.c1), whose: role(t.a) === "joint" ? "joint" : "personal",
+      key: `tx:${id}`, a: t.a, src: id, hist: [{ d: t.d, amt: r2(Math.abs(t.amt)), id }], marked: 1, ...(t.svc ? { via: t.svc } : {}), ...(t.rc?.g && !t.rc.inf ? { g: t.rc.g, receipts: 1 } : {}),
+    });
+  }
+  // Subscriptions you added by hand.
+  for (const m of ov.manualSubs || []) {
+    if (!m?.name || !STEP[m.freq] || !m.next) continue;
+    const next = roll(m.next, m.freq);
+    recurring.push({
+      name: m.name, amount: r2(+m.amount || 0), kind: m.kind === "bill" ? "bill" : "subscription", freq: m.freq, next, cat: m.cat || "Subscriptions", whose: m.whose === "joint" ? "joint" : "personal",
+      key: `man:${m.id}`, hist: [{ d: m.since || stepFrom(next, m.freq, -1), amt: r2(+m.amount || 0), id: `man:${m.id}` }], manual: 1, manualId: m.id,
+    });
+  }
+  // Services that usually bill yearly: one charge (or receipt) in the last 13 months is a likely yearly renewal.
+  const yearSince = plusDays(today, -395);
+  const likely = new Map();
+  for (const t of sSpendClean) {
+    if (t.d < yearSince || t.amt < 10 || t.p) continue;
+    const text = `${t.m || ""} ${t.n || ""} ${(t.items || []).join(" ")} ${t.rc?.s || ""}`;
+    if (!KNOWN_YEARLY.test(text) || inRecurring(t.src || t.id) || recurring.some((r) => sameName(r.name, t.m || t.n))) continue;
+    const k = squashName(t.m || t.n);
+    if (!likely.has(k) || likely.get(k).d < t.d) likely.set(k, { name: t.m || t.n, d: t.d, amt: t.amt, a: t.a, c1: t.c1, id: t.src || t.id, g: t.rc && !t.rc.inf ? t.rc.g : undefined, via: t.svc });
+  }
+  for (const r of raw.receipts?.receipts || []) {
+    if (r.d < yearSince || r.amz || !(r.total >= 10) || txByReceipt.has(r.g)) continue;
+    if (!KNOWN_YEARLY.test(`${r.m} ${r.s || ""} ${(r.items || []).map((x) => x.t).join(" ")}`) || recurring.some((x) => sameName(x.name, r.m))) continue;
+    const k = squashName(r.m);
+    if (!likely.has(k) || likely.get(k).d < r.d) likely.set(k, { name: r.m, d: r.d, amt: r.total, g: r.g, via: r.via, id: `rc:${r.g}` });
+  }
+  for (const [k, x] of likely) {
+    const next = addMonthsDay(x.d, 12);
+    if (daysBetween(next, today) > GRACE.annual) continue;
+    if (x.a && !scopeRoles.includes(role(x.a))) continue;
+    const bill = /registration|licensing|dmv|passport|global entry|precheck|clear/i.test(x.name);
+    recurring.push({
+      name: x.name, amount: r2(x.amt), kind: bill ? "bill" : "subscription", freq: "annual", next, cat: pretty(x.c1 || ""), whose: x.a && role(x.a) === "joint" ? "joint" : "personal",
+      key: `yr:${k}`, a: x.a, src: x.a ? x.id : undefined, hist: [{ d: x.d, amt: r2(x.amt), id: x.id }], likely: 1, ...(x.via ? { via: x.via } : {}), ...(x.g ? { g: x.g, receipts: 1 } : {}),
+    });
+  }
+  // Your corrections to what was found: another frequency, or not a subscription at all.
+  const subFix = ov.subs || {};
+  const hiddenSubs = [];
+  for (let i = recurring.length - 1; i >= 0; i--) {
+    const r = recurring[i];
+    const fix = subFix[r.key];
+    if (!fix) continue;
+    if (fix.off) {
+      hiddenSubs.push({ key: r.key, name: r.name });
+      recurring.splice(i, 1);
+    } else if (STEP[fix.freq] && fix.freq !== r.freq) Object.assign(r, { freq: fix.freq, next: roll(stepFrom(r.hist.at(-1).d, fix.freq), fix.freq), fixed: 1 });
+    if (fix.kind && recurring[i] === r) r.kind = fix.kind;
+  }
+  // Renewal, trial-ending and price-change emails: the date and amount they name.
+  const notes = (raw.notices?.notices || []).filter((n) => n.d >= plusDays(today, -400)).sort((a, b) => a.d.localeCompare(b.d));
+  const loose = [];
+  for (const n of notes) {
+    const r = recurring.find((x) => sameName(x.name, n.m));
+    if (r) {
+      if (n.d < (r.hist.at(-1)?.d || "")) continue; // older than the latest charge
+      r.notice = { kind: n.kind, d: n.d, g: n.g, ...(n.on ? { on: n.on } : {}), ...(n.amt ? { amt: n.amt } : {}), ...(n.s ? { s: n.s } : {}) };
+      if (n.on && n.on >= plusDays(today, -3)) r.next = n.on;
+      if ((n.kind === "price" || (n.kind === "renewal" && n.on && n.on >= today)) && n.amt && Math.abs(n.amt - r.amount) >= 0.01) r.newAmount = n.amt;
+      continue;
+    }
+    if (n.on && n.on >= plusDays(today, -3) && n.on <= plusDays(today, 120)) loose.push(n);
+  }
+  // A renewal that should have shown up by now but hasn't.
+  for (const r of recurring) r.missed = r.freq !== "weekly" && daysBetween(r.next, today) > GRACE[r.freq] ? 1 : 0;
+  // Upcoming renewals (60 days), missed ones, and notices about services not found yet.
+  const horizon = plusDays(today, 60);
+  const lastByName = new Map();
+  for (const n of loose) lastByName.set(squashName(n.m), n);
+  const renewals = [
+    ...recurring
+      .filter((r) => r.freq !== "weekly" && (r.missed || (r.next >= plusDays(today, -3) && r.next <= horizon)))
+      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
+    ...[...lastByName.values()].map((n) => ({ name: n.m, d: n.on, amount: n.amt || 0, freq: n.fq || "", kind: n.kind === "trial" ? "trial" : "subscription", key: `notice:${n.g}`, via: n.via, notice: { kind: n.kind, d: n.d, g: n.g, on: n.on, s: n.s }, onlyNotice: 1 })),
+  ].sort((a, b) => b.missed - a.missed || a.d.localeCompare(b.d));
+  // Alerts: yearly, quarterly and trial renewals within a week, and yearly or quarterly ones that didn't come.
+  const soon = renewals.filter((x) => !x.missed && x.d >= today && x.d <= plusDays(today, 7) && (x.freq === "annual" || x.freq === "quarterly" || x.kind === "trial" || x.notice?.kind === "price"));
+  const fmtD = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (soon.length)
+    alerts.push({
+      level: "info",
+      title: `Renewing within a week:`,
+      text: soon.slice(0, 5).map((x) => `${x.name} ${x.kind === "trial" ? "trial ends" : "renews"} ${fmtD(x.d)}${x.amount ? ` (${money(x.amount)}${x.was ? `, up from ${money(x.was)}` : ""})` : ""}`).join("; ") + (soon.length > 5 ? `; ${soon.length - 5} more under Spending → Upcoming renewals` : "") + ".",
+    });
+  const gone = renewals.filter((x) => x.missed && (x.freq === "annual" || x.freq === "quarterly"));
+  if (gone.length)
+    alerts.push({
+      level: "warn",
+      title: `Expected renewal${gone.length > 1 ? "s" : ""} didn't show up:`,
+      text: gone.slice(0, 5).map((x) => `${x.name} (due ${fmtD(x.d)}, ${money(x.amount)})`).join("; ") + ". Canceled, moved to another card, or still to come? Mark it under Spending → Upcoming renewals.",
+    });
 
   // ---- Accounts tab ----
   const allAccounts = visible.map((a) => ({
@@ -635,6 +789,8 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     rules: rulesText(cfg, avgLabel),
     spending,
     recurring,
+    renewals,
+    hiddenSubs,
     allAccounts,
     debts,
     jointDeposits,

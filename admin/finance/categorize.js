@@ -405,3 +405,99 @@ export function parseAmazonOrders(text) {
   }
   return [...orders.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+
+// ---- Subscriptions found in email receipts ----
+// Plaid only reaches back about two years, too short to see a yearly charge repeat. Receipts go back five, so the same
+// merchant emailing a receipt for about the same amount every month, quarter or year is a subscription too, even when
+// the bank history holds only one of those charges (or none).
+const SERIES = [
+  ["monthly", 30, 24, 37, 20],
+  ["quarterly", 91, 78, 104, 45],
+  ["annual", 365, 345, 390, 60],
+];
+export function receiptSeries(receipts, today) {
+  const groups = new Map();
+  for (const r of receipts || []) {
+    if (r.amz || !(r.total > 0)) continue;
+    const name = receiptName(r);
+    // A payment-service receipt that doesn't name its merchant yet (read before the parser learned to) waits.
+    if (r.via && sameService(name, r.via)) continue;
+    // Payments to people (Venmo, Cash App) only count when the receipt says it's a subscription.
+    if (/^(Venmo|Cash App)$/.test(r.via || "") && !r.sub) continue;
+    const k = squash(name);
+    if (k.length < 3) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ ...r, name });
+  }
+  const out = [];
+  for (const [k, all] of groups) {
+    if (all.length < 2) continue;
+    all.sort((a, b) => a.d.localeCompare(b.d));
+    // One receipt per charge: a second email for the same amount within a week (order + payment notice) is a repeat.
+    const list = [];
+    for (const r of all) {
+      const prev = list.at(-1);
+      if (prev && days(prev.d, r.d) <= 7 && Math.abs(prev.total - r.total) < 0.015) continue;
+      list.push(r);
+    }
+    if (list.length < 2) continue;
+    const sub = list.some((r) => r.sub);
+    const fq = list.findLast((r) => r.fq)?.fq;
+    const last = list.at(-1);
+    let best = null;
+    for (const [freq, period, lo, hi, grace] of SERIES) {
+      // The receipts that fit this rhythm, counted back from the latest: each one period (give or take) before the next.
+      // Skips stray one-off purchases from the same merchant in between.
+      const run = [last];
+      for (let i = list.length - 2; i >= 0; i--) {
+        const n = days(list[i].d, run[0].d);
+        if (n < lo) continue;
+        if (n > hi) break;
+        run.unshift(list[i]);
+      }
+      if (run.length < 2) continue;
+      // Without a subscription receipt, it takes three in a row; for monthly ones, four.
+      if (!sub && run.length < (freq === "monthly" ? 4 : 3)) continue;
+      if (fq && fq !== freq && run.length < 3) continue;
+      // About the same price each time (allowing a price rise).
+      const recent = run.slice(-3).map((r) => r.total);
+      if (Math.max(...recent) > Math.min(...recent) * 1.35) continue;
+      const next = new Date(new Date(`${last.d}T12:00:00`).getTime() + period * 864e5).toISOString().slice(0, 10);
+      if (days(next, today) > grace) continue; // stopped
+      best = { freq, run, next };
+      break;
+    }
+    // One receipt is enough when it says it's a quarterly or yearly subscription, or names its next billing date.
+    if (!best && last.sub && (last.nb || ["annual", "quarterly"].includes(last.fq))) {
+      const gap = last.nb ? days(last.d, last.nb) : 0;
+      const freq = last.fq || SERIES.find(([, , lo, hi]) => gap >= lo && gap <= hi)?.[0];
+      const row = SERIES.find(([f]) => f === freq);
+      if (row) {
+        const next = last.nb || new Date(new Date(`${last.d}T12:00:00`).getTime() + row[1] * 864e5).toISOString().slice(0, 10);
+        if (days(next, today) <= row[4]) best = { freq, run: [last], next };
+      }
+    }
+    if (!best) continue;
+    // A next billing date in the latest receipt beats the projection.
+    if (last.nb && last.nb >= today) best.next = last.nb;
+    const hint = receiptHint(`${last.name} ${last.s || ""}`) || receiptHint(receiptText(last));
+    out.push({
+      key: k,
+      name: last.name,
+      amount: last.total,
+      freq: best.freq,
+      next: best.next,
+      via: last.via,
+      g: last.g,
+      receipts: best.run.length,
+      rsub: sub ? 1 : 0,
+      hint: hint ? { c1: hint[0], c2: hint[1] } : null,
+      hist: best.run.map((r) => ({ d: r.d, amt: r.total, g: r.g })),
+    });
+  }
+  return out;
+}
+
+// Services that usually bill once a year: a single charge or receipt from one in the last 13 months is listed as a
+// likely yearly renewal (marked "likely") until it repeats or you say otherwise.
+export const KNOWN_YEARLY = /amazon prime(?! video)|prime membership|costco (executive |gold star )?membership|sam'?s club membership|bj'?s membership|\baaa\b|namecheap|godaddy|porkbun|hover\.com|google domains|squarespace domains|cloudflare registrar|domain (renewal|registration)|norton|mcafee|bitdefender|kaspersky|malwarebytes|avast|webroot|aura\.com|lifelock|1password|bitwarden|nordvpn|expressvpn|surfshark|protonvpn|private internet access|backblaze|carbonite|idrive|google one|icloud\+? annual|dropbox (plus|annual)|microsoft 365|office 365|adobe .*annual|jetbrains|setapp|parallels|rei (co-op )?membership|national parks pass|america the beautiful pass|nps pass|state parks? pass|discover pass|amazon kids\+|kindle unlimited annual|nintendo switch online|playstation plus|xbox game pass ultimate annual|audible annual|duolingo|headspace|calm\b|strava|alltrails|ynab|you need a budget|turbotax|hrblock|h&r block|aarp|zoo membership|museum membership|car registration|vehicle registration|department of licensing|dmv|passport|global entry|tsa precheck|clear secure|clearme/i;

@@ -10,7 +10,7 @@
 // saved, never email bodies. This repo is public, so the log shows only step names and counts, never contents.
 
 import { createSign } from "node:crypto";
-import { parseReceipt, RECEIPT_QUERY, PARSER_VERSION, TOTALS_VERSION, serviceOf } from "../../admin/gmail/parse.js";
+import { parseReceipt, parseNotice, RECEIPT_QUERY, NOTICE_QUERY, PARSER_VERSION, TOTALS_VERSION, serviceOf } from "../../admin/gmail/parse.js";
 import { fileReceipts } from "../../admin/gmail/file.js";
 
 const env = process.env;
@@ -19,7 +19,10 @@ const READ_DAYS = 1830; // receipt details are read for the last 5 years
 const READ_CAP = 6000; // emails read per run; a bigger backlog continues on the next run
 const WORKERS = 2; // Gmail also limits simultaneous requests per user; two at a time avoids most slow-downs
 const CHUNK = 250; // progress is saved after every chunk
-const TIME_BUDGET = 20 * 60000; // stop reading after 20 minutes (the job's limit is 30)
+const TIME_BUDGET = 18 * 60000; // stop reading receipts after 18 minutes (the job's limit is 30)
+const NOTICE_DAYS = 400; // renewal, trial-ending and price-change notices from the last ~13 months
+const NOTICE_CAP = 800; // notice emails read per run
+const NOTICE_BUDGET = 5 * 60000;
 const KEEP_DAYS = 760; // matches the finance sync's 24 months of transactions
 const MAX_RECEIPTS = 4000;
 const FILE_DAYS = 1830; // the first filing into the Receipts label reaches back 5 years
@@ -274,6 +277,50 @@ async function receipts() {
   return { added: found.length, total: store.count, backlog: store.backlog, ...filing };
 }
 
+// Renewal, trial-ending and price-change emails: merchant, kind, amount, term and the date they name, saved to
+// private/fin_notices for the finance tab's upcoming renewals. Emails that aren't notices are remembered so they
+// aren't read again.
+async function notices() {
+  const doc = (await readJson("private/fin_notices")) || { notices: [], seen: [] };
+  const have = new Set([...doc.notices.map((n) => n.g), ...(doc.seen || [])]);
+  const ids = [];
+  let pageToken;
+  do {
+    const r = await gmail("messages", { q: `newer_than:${NOTICE_DAYS}d ${NOTICE_QUERY}`, maxResults: 500, pageToken });
+    ids.push(...(r.messages || []).map((m) => m.id).filter((id) => !have.has(id)));
+    pageToken = r.nextPageToken;
+  } while (pageToken && ids.length < 5000);
+  const todo = ids.slice(0, NOTICE_CAP);
+  const started = Date.now();
+  const seen = new Set(doc.seen || []);
+  let found = 0,
+    done = 0;
+  await Promise.all(
+    Array.from({ length: WORKERS }, async (_, w) => {
+      for (let i = w; i < todo.length; i += WORKERS) {
+        if (Date.now() - started > NOTICE_BUDGET) return;
+        try {
+          const m = await gmail(`messages/${todo[i]}`, { format: "full", fields: "id,internalDate,payload" });
+          const h = {};
+          for (const x of m.payload?.headers || []) h[x.name.toLowerCase()] = x.value;
+          const n = parseNotice(m, h);
+          if (n) doc.notices.push(n), found++;
+          else seen.add(todo[i]);
+          done++;
+        } catch {}
+      }
+    }),
+  );
+  const cutoff = new Date(Date.now() - NOTICE_DAYS * 864e5).toISOString().slice(0, 10);
+  doc.notices = doc.notices.filter((n) => n.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d));
+  doc.seen = [...seen].slice(-20000);
+  doc.scannedAt = new Date().toISOString();
+  doc.backlog = ids.length - done;
+  await writeJson("private/fin_notices", doc);
+  log(`Notices: read ${done} emails, ${found} renewal/trial/price notices (${doc.notices.length} kept, ${doc.backlog} left).`);
+  return { notices: doc.notices.length };
+}
+
 // ---------- run ----------
 
 const status = { task: TASK, state: "running", startedAt: new Date().toISOString() };
@@ -287,7 +334,14 @@ try {
     status.linked = true;
     await saveStatus();
   }
-  Object.assign(status, await receipts(), { state: "ok" });
+  const rc = await receipts();
+  if (!rc.skipped)
+    try {
+      Object.assign(status, await notices());
+    } catch (err) {
+      log(`Notices skipped: ${err.message}`);
+    }
+  Object.assign(status, rc, { state: "ok" });
 } catch (err) {
   status.state = "error";
   status.message = err.message;

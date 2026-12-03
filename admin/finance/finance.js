@@ -385,7 +385,7 @@ async function loadData() {
   state.status = status;
   state.live = null;
   if (index?.months?.length) {
-    const [accounts, debts, balances, property, amazon, overrides, taxForms, receipts, ...txs] = await Promise.all([
+    const [accounts, debts, balances, property, amazon, overrides, taxForms, receipts, notices, ...txs] = await Promise.all([
       readJsonDoc("fin_accounts"),
       readJsonDoc("fin_debts"),
       readJsonDoc("fin_balances"),
@@ -394,11 +394,12 @@ async function loadData() {
       readJsonDoc("fin_tx_overrides"),
       readJsonDoc("fin_taxforms"),
       readJsonDoc("fin_receipts"),
+      readJsonDoc("fin_notices").catch(() => null),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
     // The main receipts doc may be trimmed to fit; each year's own doc has all of that year's receipts.
-    const firstYear = index.months.slice().sort()[0]?.slice(0, 4) || "";
-    const years = (receipts?.years || []).filter((y) => y >= firstYear);
+    // All years (up to six): yearly subscriptions are found in receipts older than the bank history.
+    const years = (receipts?.years || []).slice(-6);
     if (years.length) {
       const perYear = await Promise.all(years.map((y) => readJsonDoc(`fin_receipts_${y}`).catch(() => null)));
       const all = new Map((receipts.receipts || []).map((r) => [r.g, r]));
@@ -412,6 +413,7 @@ async function loadData() {
       property: property || {},
       amazon: amazon || null,
       receipts: receipts || null,
+      notices: notices || null,
       overrides: overrides || { tx: {} },
       taxForms: taxForms?.forms || [],
       months: Object.fromEntries(index.months.map((k, i) => [k, txs[i] || []])),
@@ -492,6 +494,42 @@ async function saveOverrides(patch) {
   await owner.writeDoc("private", "fin_tx_overrides", { json: JSON.stringify(o) });
   state.live.overrides = o;
   rebuild();
+}
+
+// Subscription corrections, kept with the per-charge fixes: a charge marked as repeating (subTx), a found
+// subscription given another frequency or marked "not a subscription" (subs), and subscriptions added by hand.
+function subActions(redraw) {
+  const ov = () => state.live.overrides || {};
+  return {
+    markTx: async (id, freq) => {
+      const subTx = { ...(ov().subTx || {}) };
+      if (freq) subTx[id] = freq;
+      else delete subTx[id];
+      await saveOverrides({ subTx });
+      redraw();
+    },
+    setSub: async (key, fix) => {
+      const subs = { ...(ov().subs || {}) };
+      if (fix) subs[key] = fix;
+      else delete subs[key];
+      // A charge you marked yourself is simply unmarked.
+      if (fix?.off && key.startsWith("tx:")) {
+        const subTx = { ...(ov().subTx || {}) };
+        delete subTx[key.slice(3)];
+        delete subs[key];
+        await saveOverrides({ subs, subTx });
+      } else await saveOverrides({ subs });
+      redraw();
+    },
+    addManual: async (m) => {
+      await saveOverrides({ manualSubs: [...(ov().manualSubs || []), { ...m, id: Math.random().toString(36).slice(2, 10) }] });
+      redraw();
+    },
+    removeManual: async (id) => {
+      await saveOverrides({ manualSubs: (ov().manualSubs || []).filter((m) => m.id !== id) });
+      redraw();
+    },
+  };
 }
 
 async function saveAmazon(fresh) {
@@ -613,6 +651,7 @@ function renderTab(view) {
           await saveOverrides({ seen: { ...(state.live.overrides?.seen || {}), [`sub:${key}`]: 1 } });
           draw();
         },
+        ...subActions(() => draw()),
       }
     : {};
   const draw = () => {
@@ -641,6 +680,7 @@ function renderTab(view) {
                 draw();
                 after?.();
               },
+              ...subActions(() => draw()),
               addRule: async (cat, match) => {
                 const cfg = withDefaults(state.cfg);
                 await saveConfig({ ...state.cfg, catRules: [...cfg.catRules, { cat, match }] });
