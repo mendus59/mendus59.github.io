@@ -34,7 +34,7 @@ export const FORMS = {
   "W-2": {
     name: "W-2 · Wages",
     detect: [/wage and tax statement/i],
-    issuer: /employer.s name/i,
+    issuer: /employer.?s? name/i,
     boxes: {
       wages: { label: "Wages (box 1)", re: [/^1\s*wages,? tips/i, /wages,? tips,? other comp/i] },
       fedWithheld: { label: "Federal tax withheld (box 2)", re: [/^2\s*federal income tax withheld/i, /federal income tax withheld/i] },
@@ -125,28 +125,84 @@ export const FORMS = {
 // ---------- reading the PDF (browser) ----------
 
 let pdfjs;
-export async function readPdf(file) {
+async function loadPdfjs() {
   if (!pdfjs) {
     pdfjs = await import("./vendor/pdfjs/pdf.min.mjs");
     pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
   }
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true }).promise;
+  return pdfjs;
+}
+const isImage = (file) => /^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name);
+
+// Reads a PDF, or a photo or scan of a form. Pages without a text layer (scans) are read with OCR here in the
+// browser. Returns { items, ocr }.
+export async function readFile(file, onStatus) {
+  if (isImage(file)) {
+    const { ocrCanvas } = await import("./ocr.js");
+    const bmp = await createImageBitmap(file);
+    // Small photos are enlarged so the text is big enough to read.
+    const k = Math.min(3, Math.max(1, 2400 / Math.max(bmp.width, bmp.height)));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * k);
+    canvas.height = Math.round(bmp.height * k);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return { items: await ocrCanvas(canvas, 1, null, onStatus), ocr: true };
+  }
+  const lib = await loadPdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true }).promise;
   try {
-    return await pdfItems(doc);
+    const items = await pdfItems(doc);
+    // A page with almost no text is a scan.
+    const scans = [];
+    for (let i = 1; i <= Math.min(doc.numPages, 12); i++) if (items.filter((it) => it.page === i).length < 15) scans.push(i);
+    if (scans.length) {
+      const { ocrCanvas } = await import("./ocr.js");
+      for (const i of scans) {
+        onStatus?.(`Reading scanned page ${i}…`);
+        const page = await doc.getPage(i);
+        // About 300 dpi for a letter page, whatever size the scanner gave the page.
+        const one = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: Math.min(10, Math.max(1, 3300 / Math.max(one.width, one.height))) });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(vp.width);
+        canvas.height = Math.round(vp.height);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        items.push(...(await ocrCanvas(canvas, i, null, onStatus)));
+        canvas.width = canvas.height = 0;
+      }
+    }
+    return { items, ocr: scans.length > 0 };
   } finally {
     doc.destroy();
   }
 }
 
-// Text pieces with positions, plus values typed into fillable form fields. Exported for tests (Node's pdf.js).
+// Text pieces with positions, plus values typed into fillable form fields, in the page's upright orientation (a
+// rotated page reads like it looks). Exported for tests (Node's pdf.js).
 export async function pdfItems(doc, maxPages = 60) {
   const items = [];
   for (let i = 1; i <= Math.min(doc.numPages, maxPages); i++) {
     const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 1 });
+    const T = vp.transform;
+    const at = (x, y) => [T[0] * x + T[2] * y + T[4], vp.height - (T[1] * x + T[3] * y + T[5])];
     const tc = await page.getTextContent();
-    for (const it of tc.items) if (it.str && it.str.trim()) items.push({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, page: i });
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const [x, y] = at(it.transform[4], it.transform[5]);
+      items.push({ s: it.str, x, y, w: it.width || 0, page: i });
+    }
     for (const a of await page.getAnnotations())
-      if (a.subtype === "Widget" && typeof a.fieldValue === "string" && a.fieldValue.trim()) items.push({ s: a.fieldValue, x: a.rect[0] + 2, y: Math.max(a.rect[1], a.rect[3] - 12), w: a.rect[2] - a.rect[0], page: i, field: true });
+      if (a.subtype === "Widget" && typeof a.fieldValue === "string" && a.fieldValue.trim()) {
+        const [x1, y1] = at(a.rect[0], a.rect[1]),
+          [x2, y2] = at(a.rect[2], a.rect[3]);
+        const bottom = Math.min(y1, y2),
+          top = Math.max(y1, y2);
+        items.push({ s: a.fieldValue, x: Math.min(x1, x2) + 2, y: Math.max(bottom, top - 12), w: Math.abs(x2 - x1), page: i, field: true });
+      }
   }
   return items;
 }
@@ -189,16 +245,65 @@ function segmentsOf(lines) {
         cur = null;
         continue;
       }
-      if (cur && it.x - cur.end < 14 && !/^\d{1,2}[a-h]?$/.test(it.s.trim())) {
+      // A box number starts a new label: "4" alone, or "4 Social security tax withheld" / "c Employer's name".
+      const boxStart = /^\d{1,2}[a-h]?$/.test(it.s.trim()) || /^(\d{1,2}[a-h]?|[a-f])\s+[A-Z]/.test(it.s.trim());
+      if (cur && it.x - cur.end < 14 && !boxStart) {
         cur.s += " " + it.s;
         cur.end = it.x + it.w;
-      } else segs.push((cur = { s: it.s, x: it.x, y: it.y, page: it.page, end: it.x + it.w }));
+      } else segs.push((cur = { s: it.s, x: it.x, y: it.y, page: it.page, end: it.x + it.w, ocr: it.ocr }));
     }
   }
   // "1a- Total ordinary dividends" / "1a. ..." → "1a Total ordinary dividends"
   for (const g of segs) g.s = g.s.replace(/\s+/g, " ").trim().replace(/^(\d{1,2})\s([a-z])\s/i, "$1$2 ").replace(/^(\d{1,2}[a-h]?)\s*[-–.:]\s*/i, "$1 ");
   return segs;
 }
+
+// ---------- tolerant matching for OCR ----------
+
+// A label regex turned back into its words: /^4\s*federal income tax withheld/ → "federal income tax withheld".
+const phraseCache = new Map();
+export function phraseOf(re) {
+  if (phraseCache.has(re)) return phraseCache.get(re);
+  let t = re.source
+    .replace(/^\^/, "")
+    .replace(/\(\\d[^)]*\)\??|\(\[a-z\][^)]*\)\??/g, "") // optional line-number groups
+    .replace(/^\\d[^a-z(]*|^\d+[a-z]?(\\s[*+?]?|\?)*/i, "") // a leading box number
+    .replace(/\((?:\?:)?([^|)]*)\|[^)]*\)/g, "$1") // (a|b) → a
+    .replace(/\\[sb][*+?]?|\\d\{[^}]*\}|\\d[*+?]?/g, " ")
+    .replace(/\.\?|\?|\\|\.|[()[\]{}*+^$]/g, "")
+    .replace(/[^a-z ]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  phraseCache.set(re, t);
+  return t;
+}
+function lev(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const t = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = t;
+    }
+  }
+  return d[b.length];
+}
+// Does OCR text contain something close to the phrase (about 1 wrong letter in 4)?
+export function near(phrase, text) {
+  const p = phrase.replace(/ /g, ""),
+    t = text.toLowerCase().replace(/[^a-z]/g, "");
+  if (p.length < 6 || t.length < p.length * 0.6) return false;
+  const allowed = Math.floor(p.length * 0.28);
+  for (let i = 0; i <= Math.max(0, t.length - p.length); i++)
+    for (const n of [p.length - 1, p.length, p.length + 1]) if (lev(p, t.slice(i, i + n)) <= allowed) return true;
+  return false;
+}
+// A label matches its regex, or (read by OCR) comes close to its words, starting near the label's start.
+// (Phrases about line numbers, like "add lines 22 and 23", lose their numbers and are too vague to guess at.)
+const hit = (re, g) => re.test(g.s) || (g.ocr && !/\bline/.test(phraseOf(re)) && near(phraseOf(re), g.s.slice(0, phraseOf(re).length + 12)));
 
 // A box's value: the dollar amount just below its label (IRS layout), else one on the same line to the right
 // (statement layout, "Total ordinary dividends ..... 123.45").
@@ -208,8 +313,8 @@ const isWhole = (i) => /^\(?-?\$?\s*\d{1,3}(,\d{3})+\.?\)?$|^\(?-?\$?\s*\d{1,3}\
 function boxValue(items, lines, segs, spec) {
   const amounts = items.filter((i) => isAmount(i) || (spec.wrap && isWhole(i)));
   for (const re of spec.re || []) {
-    for (const l of lines.filter((l) => re.test(l.text) || l.items.some((i) => re.test(i.s)))) {
-      const lab = segs.find((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && re.test(g.s));
+    for (const l of lines.filter((l) => re.test(l.text) || l.items.some((i) => re.test(i.s)) || (l.items[0]?.ocr && segs.some((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && hit(re, g))))) {
+      const lab = segs.find((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && hit(re, g));
       if (!lab) continue;
       const amt = l.items.find((i) => i.x > lab.end - 1 && amounts.includes(i));
       // Statement layouts put the amount far right ("Total ordinary dividends ....... 123.45"); take it unless
@@ -219,7 +324,7 @@ function boxValue(items, lines, segs, spec) {
     }
     // A long label that wraps (returns, Schedule C): the amount sits at the right end of its last line.
     if (spec.wrap)
-      for (const lab of segs.filter((g) => re.test(g.s))) {
+      for (const lab of segs.filter((g) => hit(re, g))) {
         for (const l of lines.filter((l) => l.page === lab.page && l.y < lab.y - 2 && lab.y - l.y < 26).sort((a, b) => b.y - a.y)) {
           const first = segs.find((g) => g.page === l.page && Math.abs(g.y - l.y) < 2.5 && g.x < lab.x + 20);
           if (first && first.x < lab.x - 2) break; // the next numbered line has started
@@ -227,7 +332,7 @@ function boxValue(items, lines, segs, spec) {
           if (amt) return money(amt.s);
         }
       }
-    for (const lab of segs.filter((g) => re.test(g.s))) {
+    for (const lab of segs.filter((g) => hit(re, g))) {
       const below = amounts
         .filter((a) => a.page === lab.page && a.y < lab.y - 1 && lab.y - a.y < 34 && a.x > lab.x - 15 && a.x < lab.x + 200)
         .sort((a, b) => b.y - a.y || a.x - b.x);
@@ -242,9 +347,19 @@ function box12(items, segs, code) {
   for (const slot of segs.filter((g) => /^12[a-d]\b/.test(g.s))) {
     const near = items.filter((i) => i.page === slot.page && slot.y - i.y >= -4 && slot.y - i.y < 24 && i.x > slot.x - 12 && i.x < slot.x + 140);
     // The printed "C o d e" letters run down the slot's left edge; the code itself sits just right of them.
-    const c = near.find((i) => i.s.trim() === code && i.x > slot.x + 2 && i.x < slot.x + 50);
+    const vertical = (i) => items.some((o) => o.page === i.page && o.s.trim() === "o" && Math.abs(o.x - i.x) < 1.5 && i.y - o.y > 0 && i.y - o.y < 8);
+    const c = near.find((i) => i.s.trim() === code && i.x > slot.x - 2 && i.x < slot.x + 50 && !vertical(i));
     if (!c) continue;
     const amt = near.filter((i) => isAmount(i) && i.x > c.x && Math.abs(i.y - c.y) < 8).sort((a, b) => a.x - b.x)[0];
+    if (amt) return money(amt.s);
+  }
+  // Scans: OCR can miss or garble the "12b"–"12d" labels ("12¢"), so read the code column under "12a" instead.
+  const codeOf = (t) => (/^([a-z])\1$/i.test(t) && t[0] !== t[1] ? t[0].toUpperCase() : t);
+  for (const slot of segs.filter((g) => g.ocr && /^12a\b/.test(g.s))) {
+    const col = items.filter((i) => i.page === slot.page && slot.y - i.y > 2 && slot.y - i.y < 90 && i.x > slot.x - 8 && i.x < slot.x + 20);
+    const c = col.find((i) => codeOf(i.s.trim()) === code);
+    if (!c) continue;
+    const amt = items.filter((i) => i.page === c.page && isAmount(i) && i.x > c.x && i.x < c.x + 120 && Math.abs(i.y - c.y) < 8).sort((a, b) => a.x - b.x)[0];
     if (amt) return money(amt.s);
   }
   return null;
@@ -252,7 +367,7 @@ function box12(items, segs, code) {
 
 // The issuer's name: the first line under its label that isn't another label, a number or an address piece.
 function issuerOf(lines, segs, re) {
-  for (const lab of segs.filter((g) => re.test(g.s))) {
+  for (const lab of segs.filter((g) => hit(re, g))) {
     const name = clean(underLabel(lines, lab)[0] || "");
     if (name) return name;
   }
@@ -261,7 +376,15 @@ function issuerOf(lines, segs, re) {
 function underLabel(lines, lab) {
   return lines
     .filter((l) => l.page === lab.page && l.y < lab.y - 2 && lab.y - l.y < 60)
-    .map((l) => l.items.filter((i) => i.x >= lab.x - 12 && i.x < lab.x + 200).map((i) => i.s).join(" ").trim())
+    // The run of text that starts under the label, stopping at a gap (the next box over on the same line).
+    .map((l) => {
+      const run = [];
+      for (const i of l.items.filter((i) => i.x >= lab.x - 12)) {
+        if (!run.length ? i.x > lab.x + 40 : i.x - (run.at(-1).x + (run.at(-1).w || 0)) > 14) break;
+        run.push(i);
+      }
+      return run.map((i) => i.s).join(" ").trim();
+    })
     .filter(
       (t) =>
         /[a-z]{2}/i.test(t) &&
@@ -273,6 +396,7 @@ const clean = (s) =>
   s
     .replace(/\*{2,}|\b\d[\d-]{3,}\b/g, "")
     .replace(/\s+/g, " ")
+    .replace(/[\s$|:;,.-]+$/, "")
     .trim()
     .slice(0, 50);
 
@@ -306,11 +430,12 @@ function yearOf(lines, items, segs, today) {
 export function parseForms(items, today = new Date().toISOString().slice(0, 10)) {
   const lines = linesOf(items);
   const segs = segmentsOf(lines);
+  const ocr = items.some((i) => i.ocr);
   const text = lines.map((l) => l.text).join("\n");
   const year = yearOf(lines, items, segs, today);
   const out = [];
   for (const [type, f] of Object.entries(FORMS)) {
-    if (!f.detect.every((re) => re.test(text)) || (f.not && f.not.test(text))) continue;
+    if (!f.detect.every((re) => re.test(text) || (ocr && lines.some((l) => l.items[0]?.ocr && near(phraseOf(re), l.text)))) || (f.not && f.not.test(text))) continue;
     const boxes = {};
     for (const [k, spec] of Object.entries(f.boxes)) {
       const v = spec.code ? box12(items, segs, spec.code) : boxValue(items, lines, segs, f.wrap ? { ...spec, wrap: true, sameLine: true } : spec);
@@ -320,6 +445,6 @@ export function parseForms(items, today = new Date().toISOString().slice(0, 10))
     if (!found) continue;
     out.push({ type, year, issuer: f.issuer ? issuerOf(lines, segs, f.issuer) : "", boxes });
   }
-  const main = out.filter((f) => FORMS[f.type].only);
+  const main = out.filter((f) => FORMS[f.type].only && Object.keys(f.boxes).length >= 3);
   return main.length ? out.filter((f) => FORMS[f.type].only || FORMS[f.type].wrap) : out;
 }

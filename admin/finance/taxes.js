@@ -2,7 +2,7 @@
 // only the form type, year, payer name and dollar boxes to private/fin_taxforms, and use them in a full-year
 // federal estimate and against what Plaid saw. Nothing here is tax advice: the numbers are approximate.
 
-import { FORMS, readPdf, parseForms } from "./taxforms.js";
+import { FORMS, readFile, parseForms } from "./taxforms.js";
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const sum = (a) => a.reduce((s, v) => s + v, 0);
@@ -227,8 +227,17 @@ const boxInputs = (type, boxes, prefix) =>
     .map(([k, spec]) => `<label>${esc(spec.label)}<input data-box="${prefix}:${k}" type="number" step="0.01" value="${boxes?.[k] ?? ""}"></label>`)
     .join("");
 
+let savedForms = [];
+// Same type, year and amounts as a saved form, or as an earlier card: another copy of the same form.
+const dupOf = (p, i) => {
+  const key = (f) => `${f.type}|${f.year}|${Object.entries(f.boxes || {}).filter(([, v]) => v).sort().map(([k, v]) => `${k}=${v}`).join(",")}`;
+  return savedForms.some((f) => key(f) === key(p)) ? "saved" : pending.slice(0, i).some((f) => key(f) === key(p)) ? "card" : "";
+};
+
 function reviewCard(p, i) {
+  const dup = dupOf(p, i);
   return `<form class="tf-card" data-pending="${i}">
+    ${dup ? `<p class="fin-note amb">Same amounts as ${dup === "saved" ? "a form you already saved" : "the form above"}, so it's probably another copy of it. Discard it unless it's a separate form.</p>` : ""}
     <div class="set-grid">
       <label>Form<select data-f="type">${Object.entries(FORMS).map(([k, f]) => `<option value="${esc(k)}"${k === p.type ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>
       <label>Tax year<input data-f="year" type="number" min="2000" max="2100" value="${esc(p.year)}"></label>
@@ -281,6 +290,7 @@ function crossCheck(f, y, deposits) {
 export function appendTaxPanels(root, ctx) {
   const { year, y, est, cfg, today, actions } = ctx;
   const all = ctx.forms || [];
+  savedForms = all;
   const forms = formsFor(all, year);
   const prof = cfg.taxProfile || {};
   const pj = projectYear(year, y, ctx.yPrev, all, today);
@@ -345,9 +355,9 @@ export function appendTaxPanels(root, ctx) {
   tf.id = "taxForms";
   tf.innerHTML = `
     <h2 class="fin-h">Tax forms</h2>
-    <p class="muted fin-sub">Add a 1098, 1098-E, W-2, 1099-NEC, 1099-INT, 1099-DIV, or a past return (Form 1040 with Schedule C) as a PDF. The tax year is read from the form; check it before saving. Last year's forms and return fill in this year's estimate until this year's arrive. It's read here in your browser and never uploaded; only the form type, year, payer name and dollar amounts are saved. Names, Social Security numbers, addresses, phone and account numbers aren't pulled out.</p>
+    <p class="muted fin-sub">Add a 1098, 1098-E, W-2, 1099-NEC, 1099-INT, 1099-DIV, or a past return (Form 1040 with Schedule C) as a PDF, or a scan or phone photo of one (read with OCR). The tax year is read from the form; check it before saving. Last year's forms and return fill in this year's estimate until this year's arrive. Everything, OCR included, runs here in your browser and nothing is uploaded; only the form type, year, payer name and dollar amounts are saved. Names, Social Security numbers, addresses, phone and account numbers aren't pulled out.</p>
     <div class="btn-row">
-      <label class="btn btn-primary tf-pick">Add PDF<input id="tfFile" type="file" accept="application/pdf,.pdf" multiple${canSave ? "" : " disabled"}></label>
+      <label class="btn btn-primary tf-pick">Add PDF or photo<input id="tfFile" type="file" accept="application/pdf,.pdf,image/*" multiple${canSave ? "" : " disabled"}></label>
       <select id="tfManual" aria-label="Enter a form by hand"${canSave ? "" : " disabled"}><option value="">Or enter one by hand…</option>${Object.entries(FORMS).map(([k, x]) => `<option value="${esc(k)}">${esc(x.name)}</option>`).join("")}</select>
     </div>
     <p class="muted" role="status" id="tfMsg">${esc(readMsg)}</p>
@@ -384,14 +394,15 @@ export function appendTaxPanels(root, ctx) {
     const notes = [];
     for (const file of files) {
       try {
-        const items = await readPdf(file);
+        const status = (t) => (tf.querySelector("#tfMsg").textContent = `${file.name}: ${t}`);
+        const { items, ocr } = await readFile(file, status);
         if (!items.length) {
-          notes.push(`${file.name}: no text in this PDF (likely a scan). Enter it by hand.`);
+          notes.push(`${file.name}: no readable text, even with OCR. Try a sharper scan, or enter it by hand.`);
           continue;
         }
         const found = parseForms(items, today);
-        if (!found.length) notes.push(`${file.name}: not one of the six forms, or the boxes couldn't be read. Enter it by hand.`);
-        for (const p of found) pending.push({ ...p, file: file.name, who: "me" });
+        if (!found.length) notes.push(`${file.name}: not a form this reads${ocr ? " (it was a scan, read with OCR)" : ""}, or its boxes couldn't be found. Enter it by hand.`);
+        for (const p of found) pending.push({ ...p, file: `${file.name}${ocr ? " · read from a scan, check each amount" : ""}`, who: "me" });
       } catch (err) {
         notes.push(`${file.name}: couldn't be read (${err?.message || err}).`);
       }
