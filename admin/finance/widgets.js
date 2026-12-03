@@ -467,7 +467,8 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   };
 
   // Transactions
-  const allTx = keys.flatMap((k) => sp.tx?.[k] || []);
+  // Newest first across every month shown (each month's list is already newest first).
+  const allTx = keys.flatMap((k) => sp.tx?.[k] || []).sort((a, b) => (b.d || "").localeCompare(a.d || ""));
   const q = String(P.txQ || "").toLowerCase();
   const rcOk = (t) => !P.txRc || (P.txRc === "yes" ? !!t.rc : P.txRc === "no" ? !t.rc : P.txRc === "sub" ? !!t.rc?.sub : !!t.svc);
   const shown = allTx.filter((t) => (!P.txCat || t.cat === P.txCat) && rcOk(t) && (!q || `${t.n} ${(t.items || []).join(" ")} ${t.a} ${t.rc?.s || ""} ${t.svc || ""}`.toLowerCase().includes(q)));
