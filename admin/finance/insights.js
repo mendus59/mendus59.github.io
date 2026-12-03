@@ -111,11 +111,11 @@ function weeklySummary(c) {
       renewed: c.recurring
         .map((r) => ({ r, h: r.hist.filter((h) => inWeek(h.d, s, e)).at(-1) }))
         .filter((x) => x.h)
-        .map(({ r, h }) => ({ name: r.name, amt: h.amt, d: h.d, freq: r.freq })),
+        .map(({ r, h }) => ({ name: r.label || r.name, amt: h.amt, d: h.d, freq: r.freq })),
       upcoming: c.recurring
-        .filter((r) => r.next > end && r.next <= shift(end, 7))
+        .filter((r) => r.kind !== "reload" && r.next > end && r.next <= shift(end, 7))
         .sort((a, b) => a.next.localeCompare(b.next))
-        .map((r) => ({ name: r.name, amt: r.amount, d: r.next, kind: r.kind })),
+        .map((r) => ({ name: r.label || r.name, amt: r.amount, d: r.next, kind: r.kind })),
       netWorth: nw0 && nw1 && nw0.d !== nw1.d ? { from: nw0.total, to: nw1.total, d0: nw0.d, d1: nw1.d } : null,
     });
   }
@@ -145,6 +145,7 @@ function cashForecast(c) {
   for (const r of c.recurring) {
     for (const h of r.hist) modeled.add(h.id);
     if (!ids.has(r.a)) continue;
+    if (!step[r.freq] || r.kind === "reload") continue; // auto reloads come at uneven times; their average is in everyday spending
     const [m, dd] = step[r.freq];
     for (let k = 0; k < 400; k++) {
       let d = m ? addMonthsDay(r.next, m * k) : shift(r.next, dd * k);
@@ -222,7 +223,8 @@ function subscriptionAudit(c) {
       kind: r.kind,
       freq: r.freq,
       amount: r.amount,
-      yearly: r2(r.amount * PER_YEAR[r.freq]),
+      yearly: r2(r.amount * (PER_YEAR[r.freq] || (r.every ? 365 / r.every : 0))),
+      every: r.every,
       since: h[0].d,
       next: r.next,
       whose: r.whose,
@@ -242,6 +244,9 @@ function subscriptionAudit(c) {
       missed: r.missed,
       notice: r.notice,
       newAmount: r.newAmount,
+      kindFixed: r.kindFixed,
+      fixed: r.fixed,
+      label: r.label,
     };
   });
   const groups = {};
@@ -251,6 +256,7 @@ function subscriptionAudit(c) {
     items: items.sort((a, b) => b.yearly - a.yearly),
     subsYearly: r2(sum(items.filter((i) => i.kind === "subscription").map((i) => i.yearly))),
     billsYearly: r2(sum(items.filter((i) => i.kind === "bill").map((i) => i.yearly))),
+    reloadsYearly: r2(sum(items.filter((i) => i.kind === "reload").map((i) => i.yearly))),
   };
 }
 
