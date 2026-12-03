@@ -4,6 +4,7 @@
 
 import { WRITE_OFFS, PER_YEAR, addMonthsDay } from "./insights.js";
 import { subTags, subFixSelect, wireSubFix, subLabel } from "./widgets.js";
+import { SUB_TAGS } from "./insights.js";
 import { appendTaxPanels, formsFor, from1098 } from "./taxes.js";
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -566,36 +567,78 @@ export function appendSubAudit(root, snap, actions) {
     if (i.freq === "annual" && days(today, i.next) <= 45 && days(today, i.next) >= 0) f.push(`renews ${fmtDay(i.next)}`);
     return f;
   };
-  const flagged = au.items.filter((i) => flags(i).length);
+  // To review: everything you haven't confirmed yet (by choosing its type, frequency or name, or "Looks right").
+  // Worth a look: confirmed ones with a price rise, a missed renewal, an overlap or a long run.
+  const review = au.items.filter((i) => !i.confirmed);
+  const flagged = au.items.filter((i) => i.confirmed && flags(i).length);
+  const cancelled = snap.cancelledSubs || [];
+  const row = (i, withFlags) => {
+    const f = withFlags ? flags(i) : [];
+    const keep = i.kind === "subscription" && !i.kept && days(i.since, today) >= 180 && actions.keep;
+    return `<div class="fin-alert ${f.length ? "warn " : ""}odd-row sub-row" data-tag="${esc(i.tag || "none")}"><div>${subLabel(i, true)}${subTags(i)} <span class="muted">${money(i.amount)} ${esc(i.kind === "reload" ? `about every ${i.every || "?"} days` : i.freq)} · ${money0(i.yearly)} a year${i.likely ? " · likely yearly" : ""}${i.rsub ? " · email says subscription" : ""}</span>${
+      f.length ? `<br>${esc(f.join("; ").replace(/^./, (c) => c.toUpperCase()).replace(/([^?])$/, "$1."))}` : ""
+    }${subFixSelect(i, actions)}</div><div class="sub-btns">${!i.confirmed && actions.setSub ? `<button class="btn btn-sm" type="button" data-ok="${esc(i.key)}">Looks right</button>` : ""}${
+      keep && f.some((x) => x.startsWith("paying since")) ? `<button class="btn btn-sm" type="button" data-keep="${esc(i.key)}">Keep</button>` : ""
+    }</div></div>`;
+  };
+  const saved = cancelled.reduce((n, c) => n + (c.yearly || 0), 0);
   const html = `
   <div class="panel" id="subAudit">
-    <h2 class="fin-h">Subscription audit</h2>
+    <div class="viz-head"><h2 class="fin-h">Subscription audit</h2>
+      <select id="auditTag" aria-label="Show tag">${[["", "All tags"], ...SUB_TAGS.map((t) => [t, `#${t}`]), ["none", "No tag"]].map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select></div>
     <div class="fin-tiles">
       ${tile(money0(au.subsYearly), `a year on ${subs.length} subscription${subs.length === 1 ? "" : "s"} (${money0(au.subsYearly / 12)} a month)`)}
       ${tile(money0(au.billsYearly), "a year on bills")}
       ${au.reloadsYearly ? tile(money0(au.reloadsYearly), `a year on ${au.items.filter((i) => i.kind === "reload").length} auto reload${au.items.filter((i) => i.kind === "reload").length === 1 ? "" : "s"}`) : ""}
+      ${tile(String(review.length), "to review")}
       ${tile(String(flagged.length), "worth a look")}
+      ${cancelled.length ? tile(money0(saved), `a year saved on ${cancelled.length} you unsubscribed from`) : ""}
     </div>
+    <h3>To review${review.length ? ` (${review.length})` : ""}</h3>
     ${
-      flagged.length
-        ? flagged
+      review.length
+        ? `<p class="muted fin-sub">Found automatically and not confirmed yet. Set what each one is (subscription, bill, auto reload, unsubscribed or not recurring) and how often it bills, give it a name, or press "Looks right".</p>${review.map((i) => row(i, true)).join("")}`
+        : `<p class="muted fin-sub">Everything found is confirmed.</p>`
+    }
+    <h3>Worth a look${flagged.length ? ` (${flagged.length})` : ""}</h3>
+    ${flagged.length ? flagged.map((i) => row(i, true)).join("") : `<p class="muted fin-sub">Nothing stands out among the ones you confirmed.</p>`}
+    ${
+      cancelled.length
+        ? `<h3>Unsubscribed (${cancelled.length})</h3>${cancelled
             .map(
-              (i) =>
-                `<div class="fin-alert warn odd-row"><div>${subLabel(i, true)}${subTags(i)} <span class="muted">${money(i.amount)} ${esc(i.freq)} · ${money0(i.yearly)} a year</span><br>${esc(flags(i).join("; ").replace(/^./, (c) => c.toUpperCase()).replace(/([^?])$/, "$1."))}${subFixSelect(i, actions)}</div>${
-                  i.kind === "subscription" && !i.kept && days(i.since, today) >= 180 && actions.keep ? `<button class="btn btn-sm" type="button" data-keep="${esc(i.key)}">Keep</button>` : ""
-                }</div>`,
+              (c) =>
+                `<div class="fin-alert ${c.chargedAfter ? "warn " : ""}odd-row sub-row"><div>${subLabel(c, true)}${subTags(c)} <span class="muted">${money(c.amount)} ${esc(c.freq || "")} · cancelled ${esc(fmtDay(c.cancelledOn))} · ${money0(c.yearly)} a year saved</span>${
+                  c.chargedAfter ? `<br>Charged ${money(c.chargedAfter.amt)} on ${esc(fmtDay(c.chargedAfter.d))}, after you cancelled. Check the cancellation went through.` : ""
+                }</div><div class="sub-btns">${actions.setSub ? `<button class="btn btn-sm" type="button" data-resub="${esc(c.key)}">Still subscribed</button>` : ""}</div></div>`,
             )
-            .join("")
-        : `<p class="muted fin-sub">Nothing stands out.</p>`
+            .join("")}`
+        : ""
     }
     <details><summary>Every bill, subscription and auto reload (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th><th></th></tr>${au.items
-      .map((i) => `<tr><td>${subLabel(i)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}${i.likely ? " · likely yearly" : ""}${i.manual ? " · added by you" : ""}${i.kindFixed || i.fixed || i.label ? " · set by you" : ""}</small></td><td>${money(i.amount)} ${esc(i.kind === "reload" ? `about every ${i.every || "?"} days` : i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${i.kind === "reload" ? `~${esc(fmtDay(i.next))}` : esc(fmtDay(i.next))}</td><td>${subFixSelect(i, actions)}</td></tr>`)
+      .map((i) => `<tr data-tag="${esc(i.tag || "none")}"><td>${subLabel(i)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}${i.likely ? " · likely yearly" : ""}${i.manual ? " · added by you" : ""}${i.confirmed ? " · confirmed" : " · to review"}</small></td><td>${money(i.amount)} ${esc(i.kind === "reload" ? `about every ${i.every || "?"} days` : i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${i.kind === "reload" ? `~${esc(fmtDay(i.next))}` : esc(fmtDay(i.next))}</td><td>${subFixSelect(i, actions)}</td></tr>`)
       .join("")}</table></div></details>
-    <p class="fin-note">Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed. Payments through PayPal, Apple and the like are named from their email receipts (✉ opens the latest), and a receipt that reads like a subscription counts even before the charge has repeated three times.</p>
+    <p class="fin-note">This is where to sort what was found: pick "Unsubscribed" when you cancel one (it leaves the totals and renewals, and you're warned if it's charged again). Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed. Payments through PayPal, Apple and the like are named from their email receipts (✉ opens the latest).</p>
   </div>`;
   root.insertAdjacentHTML("beforeend", html);
-  wireSubFix(root.querySelector("#subAudit"), actions);
-  root.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.keep(b.dataset.keep))));
+  const box = root.querySelector("#subAudit");
+  wireSubFix(box, actions);
+  box.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.keep(b.dataset.keep))));
+  // Tag filter (remembered in this browser).
+  const tagSel = box.querySelector("#auditTag");
+  const applyTag = () => {
+    const v = tagSel.value;
+    box.querySelectorAll("[data-tag]").forEach((el) => (el.hidden = !!v && el.dataset.tag !== v));
+    try {
+      localStorage.setItem("fin.auditTag", v);
+    } catch {}
+  };
+  try {
+    tagSel.value = localStorage.getItem("fin.auditTag") || "";
+  } catch {}
+  tagSel.onchange = applyTag;
+  applyTag();
+  box.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.ok, { ok: 1 }))));
+  box.querySelectorAll("[data-resub]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.resub, { cancel: "auto" }))));
 }
 
 export { PER_YEAR };

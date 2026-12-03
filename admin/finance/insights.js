@@ -200,13 +200,18 @@ function cashForecast(c) {
 
 // ---------- subscriptions ----------
 
+// Tags for filtering subscriptions, found from the name (you can change one in the audit). Two in the same tag overlap.
+export const SUB_TAGS = ["Streaming", "Music", "Gaming", "Cloud storage", "News & reading", "AI tools", "Software"];
 const OVERLAP = [
-  ["Streaming video", /netflix|hulu|disney|hbo|\bmax\b|paramount|peacock|apple tv|starz|showtime|mgm|prime video|youtube tv|sling|fubo|crunchyroll|britbox|amc\+|discovery/i],
+  ["Streaming", /netflix|hulu|disney|hbo|\bmax\b|paramount|peacock|apple tv|starz|showtime|mgm|prime video|youtube tv|sling|fubo|crunchyroll|britbox|amc\+|discovery|funimation|mubi|criterion|dropout|nebula|curiositystream|philo|frndly|tubi|pluto|espn\+|dazn/i],
   ["Music", /spotify|apple music|youtube music|youtube premium|pandora|tidal|amazon music|sirius/i],
   ["Cloud storage", /icloud|apple\.com\/bill|google one|google storage|dropbox|onedrive|box\.com/i],
   ["News & reading", /new york times|nytimes|washington post|wsj|wall street journal|atlantic|medium|substack|kindle unlimited|audible|scribd/i],
   ["AI tools", /openai|chatgpt|anthropic|claude|perplexity|copilot|cursor|midjourney/i],
+  ["Gaming", /playstation|xbox|game pass|nintendo|ea play|ubisoft|humble|steam|geforce now|apple arcade|twitch/i],
+  ["Software", /adobe|microsoft 365|office 365|1password|bitwarden|nordvpn|expressvpn|proton|jetbrains|github|notion|setapp|figma|canva/i],
 ];
+export const tagOf = (text) => OVERLAP.find(([, re]) => re.test(text))?.[0] || null;
 
 function subscriptionAudit(c) {
   const seen = c.raw.overrides?.seen || {};
@@ -216,7 +221,7 @@ function subscriptionAudit(c) {
     const priorIdx = h.slice(0, -1).map((x) => Math.abs(x.amt - last.amt) > 0.005).lastIndexOf(true);
     const prior = priorIdx >= 0 ? h[priorIdx] : null;
     const increase = prior && last.amt > prior.amt * 1.02 && last.amt - prior.amt >= 0.5 ? { from: prior.amt, to: last.amt, d: h[priorIdx + 1].d } : null;
-    const group = OVERLAP.find(([, re]) => re.test(r.name))?.[0] || null;
+    const group = r.tag || null;
     return {
       key: r.key,
       name: r.name,
@@ -247,11 +252,15 @@ function subscriptionAudit(c) {
       kindFixed: r.kindFixed,
       fixed: r.fixed,
       label: r.label,
+      confirmed: r.confirmed,
+      tag: r.tag,
+      tagFixed: r.tagFixed,
     };
   });
   const groups = {};
-  for (const i of items) if (i.group && i.kind === "subscription") (groups[i.group] ||= []).push(i.name);
-  for (const i of items) i.overlap = i.group && groups[i.group]?.length > 1 ? groups[i.group].filter((n) => n !== i.name) : null;
+  const OVERLAPPING = ["Streaming", "Music", "Cloud storage", "AI tools"];
+  for (const i of items) if (OVERLAPPING.includes(i.group) && i.kind === "subscription") (groups[i.group] ||= []).push(i.label || i.name);
+  for (const i of items) i.overlap = i.group && groups[i.group]?.length > 1 ? groups[i.group].filter((n) => n !== (i.label || i.name)) : null;
   return {
     items: items.sort((a, b) => b.yearly - a.yearly),
     subsYearly: r2(sum(items.filter((i) => i.kind === "subscription").map((i) => i.yearly))),

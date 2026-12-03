@@ -1,4 +1,5 @@
 import { catCode, PLAID_CATEGORIES, EXCLUDED, receiptUrl } from "./categorize.js";
+import { SUB_TAGS } from "./insights.js";
 
 // Spending and Accounts tabs of the finance dashboard. Everything is drawn from the snapshot (no numbers in this file).
 // Charts are plain SVG with one hover/focus tooltip; every value is also in a table or label.
@@ -261,7 +262,8 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   <div class="fin-two fin-two-flush">
     <div class="panel">
       <div class="viz-head"><h2 class="fin-h">Subscriptions</h2>
-        <select data-p="subFreq" aria-label="Frequency">${opts([["all", "All"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Annual"]], P.subFreq)}</select></div>
+        <div class="viz-opts"><select data-p="subTag" aria-label="Tag">${opts([["", "All tags"], ...SUB_TAGS.map((t) => [t, `#${t}`]), ["none", "No tag"]], P.subTag || "")}</select>
+        <select data-p="subFreq" aria-label="Frequency">${opts([["all", "All"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Annual"]], P.subFreq)}</select></div></div>
       <div id="subs"></div>
     </div>
     <div class="panel">
@@ -391,14 +393,14 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
 
   // Subscriptions & bills
   const rec = snap.recurring;
-  const subs = (rec || []).filter((r) => r.kind === "subscription" && (P.subFreq === "all" || r.freq === P.subFreq));
+  const subs = (rec || []).filter((r) => r.kind === "subscription" && (P.subFreq === "all" || r.freq === P.subFreq) && (!P.subTag || (P.subTag === "none" ? !r.tag : r.tag === P.subTag)));
   const monthlyCost = (r) => (r.freq === "annual" ? r.amount / 12 : r.freq === "quarterly" ? r.amount / 3 : r.freq === "weekly" ? (r.amount * 52) / 12 : r.amount);
   $("#subs").innerHTML = !rec
     ? noData("recurring charges")
     : subs.length
       ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Amount</th><th>How often</th><th>Next</th></tr>${subs
           .sort((a, b) => b.amount - a.amount)
-          .map((r) => `<tr><td>${subLabel(r)}${subTags(r)}${subFixSelect(r, actions)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
+          .map((r) => `<tr><td>${subLabel(r)}${subTags(r)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
           .join("")}</table></div><p class="fin-note">About ${money(sum(subs.map(monthlyCost)))} a month.</p>`
       : `<p class="muted">None found.</p>`;
   const today = new Date();
@@ -421,14 +423,12 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
             const list = bills.filter((r) => (r.whose === "joint" ? "joint" : "personal") === w);
             return list.length
               ? `<tr class="sec"><td colspan="2">${title}</td>${cell(money(sum(list.map((b) => b.amount))))}</tr>` +
-                  list.map((r) => `<tr><td>${subLabel(r)}${subTags(r)}${subFixSelect(r, actions)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`).join("")
+                  list.map((r) => `<tr><td>${subLabel(r)}${subTags(r)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`).join("")
               : "";
           })
           .join("")}<tr class="tot"><td>Total</td><td></td>${cell(money(sum(bills.map((b) => b.amount))))}</tr></table></div>`
       : `<p class="muted">Nothing expected in the next ${P.billDays} days.</p>`;
 
-  wireSubFix($("#subs"), actions);
-  wireSubFix($("#bills"), actions);
 
   // Budget
   const limits = budgets?.limits || {};
@@ -551,6 +551,7 @@ export function subFixSelect(r, actions) {
       ["subscription", "Subscription"],
       ["bill", "Bill"],
       ["reload", "Auto reload"],
+      ...(r.kind !== "reload" ? [["cancel", "Unsubscribed"]] : []),
       ["off", r.manual ? "Remove" : "Not recurring"],
       ...(r.kindFixed ? [["auto", "Automatic"]] : []),
     ],
@@ -561,7 +562,8 @@ export function subFixSelect(r, actions) {
     r.freq || "",
   )}</select>`;
   const rename = `<button type="button" class="linkish sub-rename" data-key="${esc(r.key)}" data-label="${esc(r.label || "")}" title="Your own name for it; the billed name stays">✎ ${r.label ? "Rename" : "Name"}</button>`;
-  return `<span class="sub-ctl">${type}${r.manual || r.kind === "reload" ? "" : freq}${r.manual ? "" : rename}</span>`;
+  const tag = `<select class="sub-tag" data-key="${esc(r.key)}" aria-label="Tag for ${name}" title="Tag, for filtering">${opts([["none", "No tag"], ...SUB_TAGS.map((t) => [t, `#${t}`]), ...(r.tagFixed ? [["auto", "Automatic tag"]] : [])], r.tag || "none")}</select>`;
+  return `<span class="sub-ctl">${type}${r.manual || r.kind === "reload" ? "" : freq}${r.manual ? "" : tag}${r.manual ? "" : rename}</span>`;
 }
 export function wireSubFix(root, actions) {
   if (!root || !actions?.setSub) return;
@@ -570,6 +572,7 @@ export function wireSubFix(root, actions) {
       const v = sel.value;
       sel.disabled = true;
       if (v === "off" && sel.dataset.man) return actions.removeManual(sel.dataset.man);
+      if (v === "cancel") return actions.setSub(sel.dataset.key, { cancel: new Date().toISOString().slice(0, 10) });
       actions.setSub(sel.dataset.key, v === "off" ? { off: 1 } : { kind: v === "trial" ? "auto" : v });
     }),
   );
@@ -597,6 +600,12 @@ export function wireSubFix(root, actions) {
         if (e.key === "Escape") (done = true), inp.replaceWith(btn);
       });
       inp.addEventListener("blur", save);
+    }),
+  );
+  root.querySelectorAll(".sub-tag").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      sel.disabled = true;
+      actions.setSub(sel.dataset.key, { tag: sel.value });
     }),
   );
   root.querySelectorAll(".sub-freq").forEach((sel) =>
@@ -645,7 +654,7 @@ function drawRenewals(el, snap, actions) {
         ? `<details class="fin-sub"><summary>Marked not recurring (${snap.hiddenSubs.length})</summary>${snap.hiddenSubs.map((h) => `<div class="btn-row">${esc(h.name)} <button type="button" class="btn btn-sm" data-unhide="${esc(h.key)}">Bring back</button></div>`).join("")}</details>`
         : ""
     }
-    <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Set each one's type (subscription, bill, auto reload, or not recurring), give it your own name (the billed name stays beside it) and how often it bills with the menus beside it; your choice is kept. Use ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
+    <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Set each one's type (subscription, bill, auto reload, unsubscribed or not recurring), give it your own name (the billed name stays beside it) and how often it bills with the menus beside it; your choice is kept. Use ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
   wireSubFix(el, actions);
   el.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.unhide, { off: 0 }))));
   const form = el.querySelector("#subForm");
@@ -671,7 +680,7 @@ export function rcPill(t) {
 }
 // Tags for a subscription or bill: the payment service it goes through and a link to its latest email receipt.
 export function subTags(r) {
-  return `${r.via ? ` <span class="fin-pill svc-pill">via ${esc(r.via)}</span>` : ""}${r.fromEmail ? ' <span class="fin-pill sub-pill" title="Found from repeating email receipts; your bank history is too short to show it repeating.">from email</span>' : ""}${
+  return `${r.tag ? ` <span class="fin-pill tag-pill">#${esc(r.tag)}</span>` : ""}${r.via ? ` <span class="fin-pill svc-pill">via ${esc(r.via)}</span>` : ""}${r.fromEmail ? ' <span class="fin-pill sub-pill" title="Found from repeating email receipts; your bank history is too short to show it repeating.">from email</span>' : ""}${
     r.g ? ` <a class="fin-pill rc-pill" href="${esc(receiptUrl(r.g))}" target="_blank" rel="noopener noreferrer" title="${esc(`${r.receipts} email receipt${r.receipts === 1 ? "" : "s"}${r.rsub ? ", reading like a subscription" : ""}. Opens the latest in Gmail.`)}">✉ ${r.receipts}</a>` : ""
   }`;
 }
