@@ -3,7 +3,7 @@
 // for what-if inputs, kept in this browser.
 
 import { WRITE_OFFS, PER_YEAR, addMonthsDay } from "./insights.js";
-import { subTags } from "./widgets.js";
+import { subTags, subFixSelect, wireSubFix } from "./widgets.js";
 import { appendTaxPanels, formsFor, from1098 } from "./taxes.js";
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -559,6 +559,8 @@ export function appendSubAudit(root, snap, actions) {
   const flags = (i) => {
     const f = [];
     if (i.increase) f.push(`price up from ${money(i.increase.from)} to ${money(i.increase.to)} on ${fmtDay(i.increase.d)}`);
+    if (i.missed) f.push(`expected ${fmtDay(i.next)} and not charged yet: canceled, or moved to another card?`);
+    if (i.newAmount) f.push(`an email says the price changes to ${money(i.newAmount)}${i.notice?.on ? ` on ${fmtDay(i.notice.on)}` : ""}`);
     if (i.overlap) f.push(`overlaps with ${i.overlap.join(", ")} (${i.group.toLowerCase()})`);
     if (i.kind === "subscription" && !i.kept && days(i.since, today) >= 180) f.push(`paying since ${fmtMonth(i.since)}: still using it?`);
     if (i.freq === "annual" && days(today, i.next) <= 45 && days(today, i.next) >= 0) f.push(`renews ${fmtDay(i.next)}`);
@@ -585,12 +587,13 @@ export function appendSubAudit(root, snap, actions) {
             .join("")
         : `<p class="muted fin-sub">Nothing stands out.</p>`
     }
-    <details><summary>Every bill and subscription (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th></tr>${au.items
-      .map((i) => `<tr><td>${esc(i.name)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}</small></td><td>${money(i.amount)} ${esc(i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${esc(fmtDay(i.next))}</td></tr>`)
+    <details><summary>Every bill and subscription (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th><th></th></tr>${au.items
+      .map((i) => `<tr><td>${esc(i.name)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}${i.likely ? " · likely yearly" : ""}${i.manual ? " · added by you" : ""}</small></td><td>${money(i.amount)} ${esc(i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${esc(fmtDay(i.next))}</td><td>${subFixSelect(i, actions)}</td></tr>`)
       .join("")}</table></div></details>
     <p class="fin-note">Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed. Payments through PayPal, Apple and the like are named from their email receipts (✉ opens the latest), and a receipt that reads like a subscription counts even before the charge has repeated three times.</p>
   </div>`;
   root.insertAdjacentHTML("beforeend", html);
+  wireSubFix(root.querySelector("#subAudit"), actions);
   root.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.keep(b.dataset.keep))));
 }
 

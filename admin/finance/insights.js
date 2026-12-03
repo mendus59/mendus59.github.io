@@ -234,6 +234,14 @@ function subscriptionAudit(c) {
       g: r.g,
       receipts: r.receipts,
       rsub: r.rsub,
+      fromEmail: r.fromEmail,
+      likely: r.likely,
+      manual: r.manual,
+      manualId: r.manualId,
+      marked: r.marked,
+      missed: r.missed,
+      notice: r.notice,
+      newAmount: r.newAmount,
     };
   });
   const groups = {};

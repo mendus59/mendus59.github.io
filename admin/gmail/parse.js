@@ -74,7 +74,7 @@ export function bodyText(payload) {
 // ---------- parsing ----------
 
 // Bump when what's saved for a receipt changes: the daily job reads its saved receipts again (payment services first).
-export const PARSER_VERSION = 3;
+export const PARSER_VERSION = 4;
 // Bump when finding totals changes, so the daily job re-reads emails it once found no receipt in.
 export const TOTALS_VERSION = 2;
 
@@ -215,6 +215,75 @@ const cleanSubject = (s) =>
     .trim()
     .slice(0, 90);
 
+// ---------- dates in email text ----------
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const DATE_RE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b|\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})\b/gi;
+const iso = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : "");
+export function datesIn(line) {
+  const out = [];
+  for (const x of String(line).matchAll(DATE_RE)) {
+    if (x[1]) out.push(iso(+x[3], MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()) + 1, +x[2]));
+    else if (x[4]) out.push(iso(x[6].length === 2 ? 2000 + +x[6] : +x[6], +x[4], +x[5]));
+    else if (x[7]) out.push(iso(+x[7], +x[8], +x[9]));
+    else if (x[10]) out.push(iso(+x[12], MONTHS.indexOf(x[11].slice(0, 3).toLowerCase()) + 1, +x[10]));
+  }
+  return out.filter(Boolean);
+}
+// The date next to words like "renews on", "next billing date", "trial ends": the first one after the email was sent.
+const NEXT_WORDS = /\b(renew|renews|renewal|next (billing|payment|charge|bill)|will be (charged|billed)|auto-?renew|billing date|trial (ends|ending|expires)|expires|expiration|due (on|date)|starting|effective)\b/i;
+function nextDate(lines, sent) {
+  for (let i = 0; i < Math.min(lines.length, 300); i++) {
+    if (!NEXT_WORDS.test(lines[i])) continue;
+    const d = [lines[i], lines[i + 1] || ""].flatMap(datesIn).find((x) => x > sent);
+    if (d) return d;
+  }
+  return "";
+}
+
+// ---------- renewal, trial-ending and price-change notices ----------
+
+export const NOTICE_QUERY =
+  'subject:("will renew" OR "renews on" OR "renewal" OR "auto-renew" OR "automatic renewal" OR "upcoming renewal" OR "trial ends" OR "trial ending" OR "trial is ending" OR "trial will end" OR "free trial" OR "price change" OR "price increase" OR "new price" OR "pricing update" OR "upcoming charge" OR "upcoming payment" OR "subscription") -category:promotions -in:sent -in:chats -in:drafts -in:spam';
+
+// What a notice is about: a renewal coming up, a trial ending into a paid plan, or a price change.
+export function parseNotice(msg, headers) {
+  const from = parseFrom(headers.from);
+  const subject = headers.subject || "";
+  const text = bodyText(msg.payload);
+  const lines = `${subject}\n${text}`.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 600);
+  const head = lines.join("\n");
+  const kind = /price (change|increase|update)|new price|pricing (change|update)|price is changing|going up/i.test(head)
+    ? "price"
+    : /trial (ends|ending|is ending|will end|expires)|end of (your|the) (free )?trial|free trial/i.test(head)
+      ? "trial"
+      : /renew|renewal|will be (charged|billed)|upcoming (charge|payment)|next (billing|payment)/i.test(head)
+        ? "renewal"
+        : "";
+  if (!kind) return null;
+  const d = new Date(+msg.internalDate || Date.now()).toISOString().slice(0, 10);
+  // The new or upcoming amount: on a line about the price, charge or renewal, else the first amount in the email.
+  const amtLine = lines.find((l) => amounts(l).length && /(new price|will be|renew|charged|billed|price|per (month|year)|\/\s?(mo|yr|month|year)|total|amount)/i.test(l) && !NOT_TOTAL.test(l));
+  const vs = amtLine ? amounts(amtLine) : lines.flatMap(amounts);
+  const amt = vs.length ? r2(kind === "price" ? Math.max(...vs) : vs.at(-1)) : 0;
+  const fq = FREQ.find(([, re]) => re.test(head))?.[0];
+  const via = serviceOf(from.domain);
+  let m = cleanMerchant(from.name, from.domain).slice(0, 60);
+  if (via) m = (findPayee(lines) || m).slice(0, 60);
+  return {
+    g: msg.id,
+    d,
+    m,
+    dom: from.domain,
+    kind,
+    ...(amt > 0 && amt < 20000 ? { amt } : {}),
+    ...(fq ? { fq } : {}),
+    ...(nextDate(lines, d) ? { on: nextDate(lines, d) } : {}),
+    ...(via ? { via } : {}),
+    s: cleanSubject(subject),
+  };
+}
+
 // One receipt from a Gmail message, or null when no total could be found.
 export function parseReceipt(msg, headers) {
   const from = parseFrom(headers.from);
@@ -239,6 +308,7 @@ export function parseReceipt(msg, headers) {
   const sub = SUB_WORDS.test(head);
   const fq = sub ? FREQ.find(([, re]) => re.test(head))?.[0] : undefined;
   const s = cleanSubject(subject);
+  const nb = sub ? nextDate(lines, d) : "";
   return {
     g: msg.id,
     d,
@@ -251,6 +321,7 @@ export function parseReceipt(msg, headers) {
     ...(s ? { s } : {}),
     ...(sub ? { sub: 1 } : {}),
     ...(fq ? { fq } : {}),
+    ...(nb ? { nb } : {}),
     pv: PARSER_VERSION,
   };
 }

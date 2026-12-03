@@ -172,3 +172,7 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .svc-pill { background: transparent; border: 1px solid var(--chip); padding: 1px 7px; }
 .sub-pill { background: color-mix(in srgb, var(--fin-pos) 18%, transparent); }
 .tx-tbl tr.has-rc td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+.tx-rep { display: block; margin-top: 4px; font-size: 0.78rem; padding: 1px 4px; max-width: 100%; background: transparent; border: 1px solid var(--chip); border-radius: 6px; color: inherit; }
+.sub-fix { font-size: 0.8rem; padding: 2px 4px; max-width: 9.5rem; }
+.missed-row td { background: color-mix(in srgb, var(--fin-amb) 10%, transparent); }
+#renewals td.nw { white-space: nowrap; }
