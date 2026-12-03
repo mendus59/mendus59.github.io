@@ -165,3 +165,10 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #fedEstimate .tf-tot td { font-weight: 600; border-top: 1px solid var(--border); }
 .fin-list { margin: 6px 0; padding-left: 20px; }
 .fin-list li { margin: 2px 0; }
+/* Email receipts linked to charges */
+.rc-pill { background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit; text-decoration: none; }
+.rc-pill:hover, .rc-pill:focus-visible { background: color-mix(in srgb, var(--accent) 32%, transparent); text-decoration: underline; }
+.rc-pill.rc-inf { background: transparent; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); padding: 1px 7px; }
+.svc-pill { background: transparent; border: 1px solid var(--chip); padding: 1px 7px; }
+.sub-pill { background: color-mix(in srgb, var(--fin-pos) 18%, transparent); }
+.tx-tbl tr.has-rc td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }

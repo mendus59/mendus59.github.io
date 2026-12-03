@@ -387,7 +387,7 @@ function drawReceipts() {
   root.innerHTML = `
     <div class="panel">
       <h2 class="gm-h">Daily receipt scan</h2>
-      <p class="muted gm-sub">Every morning a GitHub job files new purchase emails into a Gmail label called <b>Receipts</b> (out of the inbox, like a folder) and saves just the merchant, date, total and item names. The <a href="admin/finance/#spending">finance tab</a> matches them to card charges by amount and date, shows each charge's items, and uses them for categories. Amazon order emails count as Amazon orders.</p>
+      <p class="muted gm-sub">Every morning a GitHub job files new purchase emails into a Gmail label called <b>Receipts</b> (out of the inbox, like a folder) and saves just the merchant (the real one behind PayPal, Apple or Square), date, total, item names, the subject line and whether it reads like a subscription. The <a href="admin/finance/#spending">finance tab</a> matches them to card charges by amount and date, shows each charge's items, and uses them for categories. Amazon order emails count as Amazon orders.</p>
       <ul class="gm-facts">
         <li><b>${linked ? '<span class="gm-dot ok"></span>Linked' : st?.state === "error" ? '<span class="gm-dot bad"></span>Problem' : '<span class="gm-dot"></span>Not linked'}</b>${st?.finishedAt ? ` · last run ${esc(new Date(st.finishedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}${st?.state === "error" ? ` · ${esc(st.message)}` : ""}</li>
         <li>${
@@ -490,13 +490,13 @@ function drawReceiptRows() {
   if (!body) return;
   const all = state.rcYears[state.rcYear] || (state.receipts?.receipts || []).filter((r) => r.d.startsWith(state.rcYear || ""));
   const q = (state.rcQuery || "").trim().toLowerCase();
-  const rows = all.filter((r) => !q || `${r.m} ${r.dom} ${r.items.map((x) => x.t).join(" ")} ${r.total.toFixed(2)}`.toLowerCase().includes(q)).slice().reverse();
+  const rows = all.filter((r) => !q || `${r.m} ${r.dom} ${r.via || ""} ${r.s || ""} ${r.items.map((x) => x.t).join(" ")} ${r.total.toFixed(2)}`.toLowerCase().includes(q)).slice().reverse();
   $("rcSum").textContent = `${plural(rows.length, "receipt")}, ${money(rows.reduce((s, r) => s + r.total, 0))} in all.`;
   body.innerHTML = rows
     .slice(0, 500)
     .map(
       (r) =>
-        `<tr><td class="nw">${esc(fmtIso(r.d))}</td><td>${esc(r.m)}${r.amz ? ' <span class="gm-pill">Amazon order</span>' : ""}</td><td><small>${esc(r.items.map((x) => x.t).slice(0, 4).join("; ")) || '<span class="muted">none found</span>'}${r.items.length > 4 ? ` +${r.items.length - 4}` : ""}</small></td><td>${money(r.total)}</td><td><a class="btn btn-sm" href="${esc(gm.openUrl(r.g))}" target="_blank" rel="noopener noreferrer">Open</a></td></tr>`,
+        `<tr><td class="nw">${esc(fmtIso(r.d))}</td><td>${esc(r.m)}${r.amz ? ' <span class="gm-pill">Amazon order</span>' : ""}${r.via ? ` <span class="gm-pill">via ${esc(r.via)}</span>` : ""}${r.sub ? ' <span class="gm-pill">subscription</span>' : ""}${r.s ? `<br><small class="muted">${esc(r.s)}</small>` : ""}</td><td><small>${esc(r.items.map((x) => x.t).slice(0, 4).join("; ")) || '<span class="muted">none found</span>'}${r.items.length > 4 ? ` +${r.items.length - 4}` : ""}</small></td><td>${money(r.total)}</td><td><a class="btn btn-sm" href="${esc(gm.openUrl(r.g))}" target="_blank" rel="noopener noreferrer">Open</a></td></tr>`,
     )
     .join("") + (rows.length > 500 ? `<tr><td colspan="5" class="muted">Showing 500 of ${rows.length}. Search to narrow it down.</td></tr>` : "");
 }
@@ -650,7 +650,7 @@ function drawSettings() {
       <ul class="gm-list">
         <li>This tab's Gmail connection is never saved to your account; it ends after an hour or when you close the tab.</li>
         <li>The daily job's key (it can read and label mail, never delete) is in a Firestore spot no browser can read, only the GitHub job.</li>
-        <li>Saved: senders you unsubscribed from or kept, and for receipts only merchant, date, total and item names. No email text.</li>
+        <li>Saved: senders you unsubscribed from or kept, and for receipts only merchant, date, total, item names and the subject line. No email bodies.</li>
         <li>To cut access entirely, remove the app at <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">Google account → Third-party connections</a>.</li>
       </ul>
     </div>`;

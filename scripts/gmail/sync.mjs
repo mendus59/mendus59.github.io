@@ -10,7 +10,7 @@
 // saved, never email bodies. This repo is public, so the log shows only step names and counts, never contents.
 
 import { createSign } from "node:crypto";
-import { parseReceipt, RECEIPT_QUERY, PARSER_VERSION } from "../../admin/gmail/parse.js";
+import { parseReceipt, RECEIPT_QUERY, PARSER_VERSION, TOTALS_VERSION, serviceOf } from "../../admin/gmail/parse.js";
 import { fileReceipts } from "../../admin/gmail/file.js";
 
 const env = process.env;
@@ -187,7 +187,7 @@ async function receipts() {
   for (const r of store.receipts) (years[r.d.slice(0, 4)] ||= []).some((x) => x.g === r.g) || years[r.d.slice(0, 4)].push(r);
   const known = new Set(Object.values(years).flat().map((r) => r.g));
   const seenDoc = (await readJson("private/gmail_seen")) || {};
-  const seen = new Set(seenDoc.v === PARSER_VERSION ? seenDoc.ids || [] : []);
+  const seen = new Set(seenDoc.v === TOTALS_VERSION ? seenDoc.ids || [] : []);
   const ids = [];
   let pageToken;
   do {
@@ -195,8 +195,18 @@ async function receipts() {
     ids.push(...(r.messages || []).map((m) => m.id).filter((id) => !known.has(id) && !seen.has(id)));
     pageToken = r.nextPageToken;
   } while (pageToken);
+  // Receipts saved by an older parser are read again after the new emails, payment services (PayPal, Apple…) first,
+  // newest first, so they gain the merchant behind the payment, the subject and the subscription signs.
+  const stale = Object.values(years)
+    .flat()
+    .filter((r) => (r.pv || 0) < PARSER_VERSION)
+    .sort((a, b) => !!serviceOf(b.dom) - !!serviceOf(a.dom) || b.d.localeCompare(a.d))
+    .map((r) => r.g);
+  const savedById = new Map(Object.values(years).flat().map((r) => [r.g, r]));
+  const fresh = ids.length;
+  ids.push(...stale);
   const todo = ids.slice(0, READ_CAP);
-  log(`${ids.length} emails to read; reading ${todo.length} this run.`);
+  log(`${fresh} new emails and ${stale.length} saved receipts to read again; reading ${todo.length} this run.`);
 
   const found = [];
   // Saves what's been read so far: every receipt in its year's doc (private/fin_receipts_YYYY); the main doc keeps the
@@ -204,7 +214,10 @@ async function receipts() {
   const save = async (done) => {
     const byYear = {};
     for (const [y, list] of Object.entries(years)) byYear[y] = [...list];
-    for (const r of found) (byYear[r.d.slice(0, 4)] ||= []).some((x) => x.g === r.g) || byYear[r.d.slice(0, 4)].push(r);
+    const newer = new Map(found.map((r) => [r.g, r])); // a receipt read again by a newer parser replaces the old one
+    for (const [y, list] of Object.entries(byYear)) byYear[y] = list.map((x) => newer.get(x.g) || x);
+    const have = new Set(Object.values(byYear).flat().map((x) => x.g));
+    for (const r of found) if (!have.has(r.g)) (byYear[r.d.slice(0, 4)] ||= []).push(r);
     for (const [y, list] of Object.entries(byYear)) {
       list.sort((a, b) => a.d.localeCompare(b.d));
       while (JSON.stringify(list).length > 900000) list.splice(0, 50);
@@ -219,7 +232,7 @@ async function receipts() {
     store.scannedAt = new Date().toISOString();
     store.by = "daily";
     await writeJson("private/fin_receipts", store);
-    await writeJson("private/gmail_seen", { v: PARSER_VERSION, ids: [...seen] });
+    await writeJson("private/gmail_seen", { v: TOTALS_VERSION, ids: [...seen] });
     Object.assign(status, { progress: { done, of: todo.length, backlog: store.backlog, count: store.count } });
     await saveStatus();
   };
@@ -242,7 +255,9 @@ async function receipts() {
             const h = {};
             for (const x of m.payload?.headers || []) h[x.name.toLowerCase()] = x.value;
             const r = parseReceipt(m, h);
+            const old = savedById.get(chunk[i]);
             if (r) found.push(r), tally.receipt++;
+            else if (old) found.push({ ...old, pv: PARSER_VERSION }), tally.none++; // keep it, don't read it again
             else seen.add(chunk[i]), tally.none++;
           } catch {
             tally.failed++;

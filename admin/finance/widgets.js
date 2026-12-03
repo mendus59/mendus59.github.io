@@ -1,4 +1,4 @@
-import { catCode, PLAID_CATEGORIES, EXCLUDED } from "./categorize.js";
+import { catCode, PLAID_CATEGORIES, EXCLUDED, receiptUrl } from "./categorize.js";
 
 // Spending and Accounts tabs of the finance dashboard. Everything is drawn from the snapshot (no numbers in this file).
 // Charts are plain SVG with one hover/focus tooltip; every value is also in a table or label.
@@ -146,6 +146,7 @@ function mergeBy(lists, key, fields) {
       const cur = map.get(r[key]) || { [key]: r[key], ...Object.fromEntries(fields.map((f) => [f, 0])), subs: new Map() };
       for (const f of fields) cur[f] += r[f] || 0;
       for (const s of r.subs || []) cur.subs.set(s.n, (cur.subs.get(s.n) || 0) + s.amount);
+      if (r.via) cur.via = r.via;
       map.set(r[key], cur);
     }
   return [...map.values()];
@@ -181,6 +182,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     openCat: "",
     txQ: "",
     txCat: "",
+    txRc: "",
     ...prefs,
   };
   if (!months.some((m) => m.key === P.month)) P.month = months.at(-1).key;
@@ -225,10 +227,12 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
       <div class="viz-opts">
         <input data-p="txQ" type="search" placeholder="Search" aria-label="Search transactions" value="${esc(P.txQ)}" class="tx-search">
         <select data-p="txCat" aria-label="Category">${opts([["", "All categories"], ...[...catNames, "Not spending"].map((c) => [c, c])], P.txCat)}</select>
+        <select data-p="txRc" aria-label="Email receipts">${opts([["", "All charges"], ["yes", "With email receipt"], ["no", "No email receipt"], ["sub", "Subscription receipts"], ["svc", "Paid through PayPal etc."]], P.txRc)}</select>
       </div></div>
+    <p class="muted fin-sub" id="txCover"></p>
     <div id="txList"></div>
     <datalist id="catOptions">${catChoices(catNames, actions.customCats).map((c) => `<option value="${esc(c)}"></option>`).join("")}</datalist>
-    <p class="fin-note">Type or pick a category to fix a charge; clear it to go back to automatic. "Not spending" leaves it out everywhere. Amazon charges matched to your order history are split by item (Settings → Categories &amp; Amazon).</p>
+    <p class="fin-note">Type or pick a category to fix a charge; clear it to go back to automatic. "Not spending" leaves it out everywhere. Amazon charges matched to your order history are split by item (Settings → Categories &amp; Amazon). <b>✉ receipt</b> opens the purchase email matched to a charge (same amount, within days); its merchant, subject and items help pick the category, and name the real merchant behind PayPal, Apple, Square and the like. "✉ like earlier" means no email matched that charge, but one for the same amount through the same service did.</p>
   </div>
 
   <div class="panel">
@@ -313,13 +317,13 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   }
 
   // Merchants
-  const mers = mergeBy(keys.map((k) => sp.merchants?.[k]), "name", ["amount", "count"]).filter((m) => m.amount >= (+P.merMin || 0));
+  const mers = mergeBy(keys.map((k) => sp.merchants?.[k]), "name", ["amount", "count", "rc"]).filter((m) => m.amount >= (+P.merMin || 0));
   if (!sp.merchants) $("#merTbl").outerHTML = noData("merchant data");
   else {
     let list = mers.sort((a, b) => (P.merSort === "name" ? a.name.localeCompare(b.name) : P.merSort === "count" ? b.count - a.count : b.amount - a.amount));
     if (P.merTop !== "all") list = list.slice(0, +P.merTop);
     $("#merTbl").innerHTML = list.length
-      ? hbarRows(list.map((m) => ({ label: m.name, value: m.amount, extra: [String(m.count || "")] })), money, ["Merchant", "", "Spent", "Count"])
+      ? hbarRows(list.map((m) => ({ label: m.via ? `${m.name} (via ${m.via})` : m.name, value: m.amount, extra: [String(m.count || ""), m.rc ? `✉ ${m.rc}` : ""] })), money, ["Merchant", "", "Spent", "Count", "Receipts"])
       : `<tr><td class="muted">No merchants at or above that amount.</td></tr>`;
   }
 
@@ -393,7 +397,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     : subs.length
       ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Amount</th><th>How often</th><th>Next</th></tr>${subs
           .sort((a, b) => b.amount - a.amount)
-          .map((r) => `<tr><td>${esc(r.name)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
+          .map((r) => `<tr><td>${esc(r.name)}${subTags(r)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
           .join("")}</table></div><p class="fin-note">About ${money(sum(subs.map(monthlyCost)))} a month.</p>`
       : `<p class="muted">None found.</p>`;
   const today = new Date();
@@ -465,13 +469,20 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   // Transactions
   const allTx = keys.flatMap((k) => sp.tx?.[k] || []);
   const q = String(P.txQ || "").toLowerCase();
-  const shown = allTx.filter((t) => (!P.txCat || t.cat === P.txCat) && (!q || `${t.n} ${(t.items || []).join(" ")} ${t.a}`.toLowerCase().includes(q)));
-  const VIA = { amazon: "Amazon order", receipt: "email receipt", rule: "your rule", you: "your fix" };
+  const rcOk = (t) => !P.txRc || (P.txRc === "yes" ? !!t.rc : P.txRc === "no" ? !t.rc : P.txRc === "sub" ? !!t.rc?.sub : !!t.svc);
+  const shown = allTx.filter((t) => (!P.txCat || t.cat === P.txCat) && rcOk(t) && (!q || `${t.n} ${(t.items || []).join(" ")} ${t.a} ${t.rc?.s || ""} ${t.svc || ""}`.toLowerCase().includes(q)));
+  const VIA = { amazon: "Amazon order", rule: "your rule", you: "your fix" };
+  const charges = allTx.filter((t) => t.amt > 0 && t.c !== EXCLUDED);
+  const linked = charges.filter((t) => t.rc && !t.rc.inf).length;
+  const svcs = charges.filter((t) => t.svc);
+  $("#txCover").innerHTML = charges.length
+    ? `✉ ${linked.toLocaleString()} of ${charges.length.toLocaleString()} charges (${Math.round((linked / charges.length) * 100)}%) are linked to an email receipt${svcs.length ? `; ${svcs.filter((t) => t.rc).length} of ${svcs.length} paid through PayPal, Apple and the like are named from one` : ""}.`
+    : "";
   $("#txList").innerHTML = shown.length
     ? `<div class="fin-scroll"><table class="viz-tbl tx-tbl"><tr><th>Date</th><th>Charge</th><th>Amount</th><th>Category</th></tr>${shown
         .slice(0, 200)
         .map(
-          (t) => `<tr><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}${t.u ? ` <span class="fin-pill odd-pill" title="${esc(t.u)}">unusual</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
+          (t) => `<tr${t.rc ? ' class="has-rc"' : ""}><td>${esc(fmtDate(t.d))}</td><td>${esc(t.n)}${t.p ? ' <span class="fin-pill">pending</span>' : ""}${rcPill(t)}${t.svc ? ` <span class="fin-pill svc-pill">via ${esc(t.svc)}</span>` : ""}${t.rc?.sub ? ' <span class="fin-pill sub-pill">subscription</span>' : ""}${VIA[t.via] ? ` <span class="fin-pill">${VIA[t.via]}</span>` : ""}${t.u ? ` <span class="fin-pill odd-pill" title="${esc(t.u)}">unusual</span>` : ""}<small class="muted tx-sub">${esc(t.a)}${t.rc?.s ? ` · “${esc(t.rc.s)}”` : ""}${t.items?.length ? ` · ${esc(t.items.slice(0, 4).join("; "))}${t.items.length > 4 ? ` +${t.items.length - 4} more` : ""}` : ""}</small></td>${cell(money(t.amt), t.amt < 0 ? "pos" : "")}
           <td><input class="tx-cat" list="catOptions" data-tx="${esc(t.id)}" data-name="${esc(t.n)}" value="${esc(t.cat)}" aria-label="Category for ${esc(t.n)}"${actions.setCategory ? "" : " disabled"}><div class="tx-rule" hidden></div></td></tr>`,
         )
         .join("")}</table></div>${shown.length > 200 ? `<p class="fin-note">Showing 200 of ${shown.length}. Search to narrow it down.</p>` : ""}`
@@ -505,6 +516,22 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   root.querySelectorAll("[data-p]").forEach((el) =>
     el.addEventListener("change", () => setPrefs({ [el.dataset.p]: el.type === "number" ? +el.value : el.value })),
   );
+}
+
+// A link to the email receipt behind a charge, titled with what the email said.
+export function rcPill(t) {
+  const r = t.rc;
+  if (!r?.g) return "";
+  const title = r.inf
+    ? `No email matched this charge. Named from the ${r.m} receipt of ${fmtDate(r.d)} for the same amount${r.via ? ` through ${r.via}` : ""}. Opens that email.`
+    : `Email receipt from ${r.m}${r.via ? ` (through ${r.via})` : ""}, ${fmtDate(r.d)}${r.s ? `: ${r.s}` : ""}. Opens it in Gmail.`;
+  return ` <a class="fin-pill rc-pill${r.inf ? " rc-inf" : ""}" href="${esc(receiptUrl(r.g))}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">✉ ${r.inf ? "like earlier" : "receipt"}</a>`;
+}
+// Tags for a subscription or bill: the payment service it goes through and a link to its latest email receipt.
+export function subTags(r) {
+  return `${r.via ? ` <span class="fin-pill svc-pill">via ${esc(r.via)}</span>` : ""}${
+    r.g ? ` <a class="fin-pill rc-pill" href="${esc(receiptUrl(r.g))}" target="_blank" rel="noopener noreferrer" title="${esc(`${r.receipts} email receipt${r.receipts === 1 ? "" : "s"}${r.rsub ? ", reading like a subscription" : ""}. Opens the latest in Gmail.`)}">✉ ${r.receipts}</a>` : ""
+  }`;
 }
 
 // Category names to offer: Plaid's spending categories, your own, and the ones in your data.

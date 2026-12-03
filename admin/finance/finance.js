@@ -396,6 +396,15 @@ async function loadData() {
       readJsonDoc("fin_receipts"),
       ...index.months.map((k) => readJsonDoc(`fin_tx_${k}`)),
     ]);
+    // The main receipts doc may be trimmed to fit; each year's own doc has all of that year's receipts.
+    const firstYear = index.months.slice().sort()[0]?.slice(0, 4) || "";
+    const years = (receipts?.years || []).filter((y) => y >= firstYear);
+    if (years.length) {
+      const perYear = await Promise.all(years.map((y) => readJsonDoc(`fin_receipts_${y}`).catch(() => null)));
+      const all = new Map((receipts.receipts || []).map((r) => [r.g, r]));
+      for (const doc of perYear) for (const r of doc?.receipts || []) all.set(r.g, r);
+      receipts.receipts = [...all.values()].sort((a, b) => a.d.localeCompare(b.d));
+    }
     state.live = {
       accounts: accounts || [],
       debts: debts || [],

@@ -1,6 +1,8 @@
 // Pure parsing shared by the Gmail page (in the browser) and the daily receipt scan (scripts/gmail/sync.mjs in Node).
 // A receipt keeps only: Gmail message id, date, merchant name and domain, order total, up to 12 item names with prices,
-// and an Amazon order id when there is one. Bodies, addresses and card digits are never kept.
+// an Amazon order id when there is one, the payment service it went through (PayPal, Apple, Google Play…) with the
+// real merchant behind it, a short subject line, and whether it reads like a subscription. Bodies, addresses and card
+// digits are never kept.
 
 export function parseFrom(from) {
   const s = String(from || "");
@@ -71,8 +73,10 @@ export function bodyText(payload) {
 
 // ---------- parsing ----------
 
-// Bump when parsing changes, so the daily job re-reads emails it once found no receipt in.
-export const PARSER_VERSION = 2;
+// Bump when what's saved for a receipt changes: the daily job reads its saved receipts again (payment services first).
+export const PARSER_VERSION = 3;
+// Bump when finding totals changes, so the daily job re-reads emails it once found no receipt in.
+export const TOTALS_VERSION = 2;
 
 // "$12.34", "US $12.34", "USD 12.34" or "12.34 USD".
 const MONEY = /(?:(?:US\s?)?\$|\bUSD)\s?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}|\d{1,3}(?:,\d{3})+|\d+)(?![\d.,]*\d)|(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s?USD\b/g;
@@ -110,8 +114,14 @@ function findItems(lines, total) {
     const vs = amounts(l);
     if (!vs.length) return;
     let title = l.replace(MONEY, " ").replace(/\bqty:?\s*\d+|\bquantity:?\s*\d+|\b\d+\s*[x×]\s*|\beach\b|\bprice:?|\bUSD\b/gi, " ").replace(/\s[–-]\s|[\t|:·•]+/g, " ").replace(/\s+/g, " ").trim();
-    // Price alone on its line: the title is the line above.
-    if (!/[a-z]{3}/i.test(title) && i > 0 && !amounts(lines[i - 1]).length && !NOT_ITEM.test(lines[i - 1])) title = lines[i - 1].trim();
+    // Price alone on its line: the title is the line above (past notes like "Renews Dec 5" or "Report a Problem").
+    if (!/[a-z]{3}/i.test(title))
+      for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
+        if (amounts(lines[j]).length || NOT_ITEM.test(lines[j])) break;
+        if (/^(renews|renewal|expires|billed|next|starting|report a problem|write a review|ends|valid|qty|quantity|sold by)\b/i.test(lines[j])) continue;
+        title = lines[j].trim();
+        break;
+      }
     if (!/[a-z]{3}/i.test(title) || title.length > 120 || /^(order|receipt|invoice|date|card|visa|mastercard|amex|discover)\b/i.test(title)) return;
     const v = vs.at(-1);
     if (!(v > 0) || (total && v > total + 0.01)) return;
@@ -132,6 +142,79 @@ const cleanMerchant = (name, domain) =>
     .replace(/\s+/g, " ")
     .trim() || domain.split(".").slice(-2, -1)[0] || domain;
 
+// Payment services that send their own receipt for someone else's sale. The receipt names the real merchant.
+export const SERVICES = [
+  [/(^|\.)paypal\.com$/, "PayPal"],
+  [/(^|\.)venmo\.com$/, "Venmo"],
+  [/(^|\.)apple\.com$/, "Apple"],
+  [/(^|\.)google\.com$/, "Google"],
+  [/(^|\.)(squareup|square)\.com$/, "Square"],
+  [/(^|\.)(cash\.app|square\.cash)$/, "Cash App"],
+  [/(^|\.)stripe\.com$/, "Stripe"],
+  [/(^|\.)patreon\.com$/, "Patreon"],
+  [/(^|\.)toasttab\.com$/, "Toast"],
+  [/(^|\.)shopify\.com$/, "Shopify"],
+  [/(^|\.)(afterpay|klarna|affirm)\.com$/, "Pay later"],
+];
+export const serviceOf = (domain) => SERVICES.find(([re]) => re.test(String(domain || "").toLowerCase()))?.[1] || "";
+
+const SUFFIX = /[,\s]+(llc|l\.l\.c\.|inc\.?|incorporated|ltd\.?|limited|corp\.?|corporation|co\.|gmbh|s\.a\.|plc|pty|bv|b\.v\.)\.?$/i;
+function cleanPayee(s) {
+  let v = String(s || "")
+    .split(/\s(?:for|on|has|have|was|with|using|from|at|is)\s|[\n\t$|(]|[.!:;](?:\s|$)|\s-\s/i)[0]
+    .replace(/[“”"']/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < 2; i++) v = v.replace(SUFFIX, "").replace(/[,.\s]+$/, "").trim();
+  if (v.length < 2 || v.length > 50 || !/[a-z]{2}/i.test(v)) return "";
+  if (/^(you|your|the|a|an|us|our|this|it|paypal|venmo|apple|google|square|stripe|merchant|seller|store|account|card|bank|order|payment|receipt)$/i.test(v)) return "";
+  if (/@|https?:|www\.|\d{5,}/i.test(v) || /^(your|my)\b/i.test(v)) return "";
+  return v;
+}
+
+// The merchant a payment service paid: a "Merchant" / "Paid to" / "Seller" label, then sentences like
+// "Receipt for your payment to Crunchyroll, LLC", "You sent a payment of $7.99 USD to …", "You paid Jane Doe $5.00".
+const PAYEE_LABEL = /^(merchant|paid to|payee|seller|sold by|seller info|merchant name|business|vendor|recipient|sent to|creator)\s*:?\s*(.*)$/i;
+const PAYEE_SENTENCE = [
+  /\b(?:payment|paid|sent|purchase|subscription|order|donation|automatic payment|money)\b(?:\s+of\s+\S+(?:\s?USD)?)?\s+to\s+(.{2,70})/i,
+  /\byou paid\s+(?!\$|USD)(.{2,60}?)\s+(?:US\s?)?\$\s?\d/i,
+  /\b(?:receipt|invoice|order|purchase|subscription)\s+(?:from|with)\s+(.{2,60})/i,
+];
+function findPayee(lines) {
+  for (let i = 0; i < Math.min(lines.length, 200); i++) {
+    const m = lines[i].match(PAYEE_LABEL);
+    if (!m) continue;
+    const v = cleanPayee(m[2].replace(/^\s*[-:]\s*/, "") || lines[i + 1] || "");
+    if (v) return v;
+  }
+  for (const re of PAYEE_SENTENCE)
+    for (const l of lines.slice(0, 120)) {
+      const m = l.match(re);
+      const v = m && cleanPayee(m[1]);
+      if (v) return v;
+    }
+  return "";
+}
+
+// Signs the charge repeats: a subscription, membership, automatic payment or renewal, and how often it's billed.
+const SUB_WORDS =
+  /\b(subscription|subscribed|recurring|automatic payment|auto-?pay|autopay|auto-?renew|billing agreement|pre-?approved payment|membership|renews?|renewal|next (billing|payment|charge|bill)|billing (period|cycle)|billed (monthly|annually|yearly|every)|per month|a month|\/\s?mo\b|\/\s?month|monthly plan|annual plan|premium plan|free trial)\b/i;
+const FREQ = [
+  ["annual", /\b(annual(ly)?|yearly|per year|a year|\/\s?yr\b|\/\s?year|12[- ]months?)\b/i],
+  ["monthly", /\b(monthly|per month|a month|every month|\/\s?mo\b|\/\s?month|1[- ]month)\b/i],
+  ["weekly", /\b(weekly|per week|every week|\/\s?wk\b)\b/i],
+];
+
+// The subject, without email addresses or long numbers (order and account numbers).
+const cleanSubject = (s) =>
+  String(s || "")
+    .replace(/\S+@\S+/g, "")
+    .replace(/#?\b[\dA-Z-]*\d{5,}[\dA-Z-]*\b/g, "")
+    .replace(/^(fwd?|re):\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 90);
+
 // One receipt from a Gmail message, or null when no total could be found.
 export function parseReceipt(msg, headers) {
   const from = parseFrom(headers.from);
@@ -142,14 +225,33 @@ export function parseReceipt(msg, headers) {
   if (!(total > 0) || total > 50000) return null;
   const d = new Date(+msg.internalDate || Date.now()).toISOString().slice(0, 10);
   const amz = /amazon\./i.test(from.domain) ? (subject.match(AMAZON_ORDER) || text.match(AMAZON_ORDER) || [])[1] : undefined;
+  const items = findItems(lines, total);
+  let m = cleanMerchant(from.name, from.domain).slice(0, 60);
+  // Sent by a payment service: name the merchant it paid. App stores list the app as the item.
+  const via = serviceOf(from.domain) || (/\bvia (paypal|square|stripe|shopify|toast)\b/i.exec(from.name)?.[1] ?? "");
+  let payee = "";
+  if (via) {
+    payee = findPayee(lines);
+    if (!payee && /\bvia\b/i.test(from.name)) payee = cleanPayee(from.name.replace(/\s*\bvia\b.*$/i, ""));
+    if (payee) m = payee.slice(0, 60);
+  }
+  const head = lines.slice(0, 250).join("\n");
+  const sub = SUB_WORDS.test(head);
+  const fq = sub ? FREQ.find(([, re]) => re.test(head))?.[0] : undefined;
+  const s = cleanSubject(subject);
   return {
     g: msg.id,
     d,
-    m: cleanMerchant(from.name, from.domain).slice(0, 60),
+    m,
     dom: from.domain,
     total,
-    items: findItems(lines, total),
+    items,
     ...(amz ? { amz } : {}),
+    ...(via ? { via: via.replace(/^./, (c) => c.toUpperCase()) } : {}),
+    ...(s ? { s } : {}),
+    ...(sub ? { sub: 1 } : {}),
+    ...(fq ? { fq } : {}),
+    pv: PARSER_VERSION,
   };
 }
 
