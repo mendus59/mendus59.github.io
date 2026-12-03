@@ -38,6 +38,7 @@ const TYPES = {
   bookmarks: { name: "Bookmarks", size: "w", dims: [8, 5], make: () => ({ title: "Bookmarks", links: [] }) },
   notes: { name: "Notes", size: "s", dims: [4, 7], make: () => ({ title: "Notes", text: "" }) },
   tools: { name: "Private tools", size: "w", dims: [8, 6], make: () => ({}) },
+  brief: { name: "Daily brief", size: "w", dims: [6, 14], make: () => ({}) },
 };
 
 // ---------- grid layout ----------
@@ -102,7 +103,9 @@ const DEFAULT = () => ({
     { id: uid(), type: "notes", size: "s", ...TYPES.notes.make() },
     { id: uid(), type: "bookmarks", size: "w", ...TYPES.bookmarks.make() },
     { id: uid(), type: "tools", size: "w" },
+    { id: uid(), type: "brief", size: "w" },
   ],
+  added: ["brief"],
 });
 
 const SEARCH_KEY = "dash.search";
@@ -194,9 +197,19 @@ export async function loadDashboard() {
   $("dash-status").textContent = "Loading…";
   try {
     const [dash, tools] = await Promise.all([owner.readDoc("private", "dashboard"), owner.readDoc("private", "tools")]);
-    state.dash = dash?.widgets ? { search: dash.search ?? { engine: "google" }, widgets: dash.widgets } : DEFAULT();
+    state.dash = dash?.widgets ? { search: dash.search ?? { engine: "google" }, widgets: dash.widgets, added: dash.added ?? [] } : DEFAULT();
     const before = JSON.stringify(state.dash.widgets);
     settle(migrate(state.dash.widgets));
+    // New widget types are placed on an existing layout once, top left; removing one later keeps it removed.
+    for (const type of ["brief"]) {
+      if (state.dash.added.includes(type)) continue;
+      state.dash.added.push(type);
+      if (state.dash.widgets.some((w) => w.type === type)) continue;
+      const [w, h] = TYPES[type].dims;
+      const nw = { id: uid(), type, x: 0, y: 0, w, h, ...TYPES[type].make() };
+      state.dash.widgets.unshift(nw);
+      settle(state.dash.widgets, nw);
+    }
     if (JSON.stringify(state.dash.widgets) !== before && dash?.widgets) save(0);
     state.tools = Array.isArray(tools?.list) ? tools.list : [];
     state.loaded = true;
@@ -211,6 +224,7 @@ export async function loadDashboard() {
 }
 
 export function resetDashboard() {
+  Object.assign(brief, { latest: undefined, hist: null, day: null, msg: "" });
   state.loaded = false;
   state.dash = null;
   state.tools = [];
@@ -225,7 +239,7 @@ function save(delay = 600) {
   $("dash-status").textContent = "Saving…";
   state.saveTimer = setTimeout(async () => {
     try {
-      await owner.writeDoc("private", "dashboard", { search: state.dash.search, widgets: state.dash.widgets });
+      await owner.writeDoc("private", "dashboard", { search: state.dash.search, widgets: state.dash.widgets, added: state.dash.added ?? [] });
       $("dash-status").textContent = "";
     } catch (err) {
       $("dash-status").textContent = `Couldn't save: ${err?.message || err}`;
@@ -548,6 +562,10 @@ const RENDER = {
     });
   },
 
+  brief(w, body) {
+    renderBrief(body);
+  },
+
   tools(w, body) {
     const T = state.tools;
     const groups = new Map();
@@ -635,6 +653,121 @@ function toolForm(body, k) {
   });
   body.append(f);
   f.name.focus();
+}
+
+// ---------- daily brief (written by .github/workflows/brief-sync.yml → scripts/brief/sync.mjs) ----------
+
+const REPO = "mendus59/mendus59.github.io";
+const BRIEF_WORKFLOW = "brief-sync.yml";
+const brief = { latest: undefined, hist: null, day: null, running: false, msg: "" };
+
+async function readBriefDoc(id) {
+  const d = await owner.readDoc("private", id);
+  try {
+    return d?.json ? JSON.parse(d.json) : null;
+  } catch {
+    return null;
+  }
+}
+
+const briefDate = (ymd) =>
+  new Date(`${ymd}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+async function renderBrief(body) {
+  if (brief.latest === undefined) {
+    body.innerHTML = `<p class="muted">Loading the brief…</p>`;
+    try {
+      brief.latest = await readBriefDoc("brief_latest");
+    } catch (err) {
+      body.innerHTML = `<p class="error">${esc(err?.message || err)}</p>`;
+      return;
+    }
+  }
+  const days = brief.hist ? Object.keys(brief.hist.days).sort() : [];
+  const day = brief.day ?? brief.latest?.date ?? null;
+  const b = day && day === brief.latest?.date ? brief.latest : brief.hist?.days?.[day] ?? brief.latest;
+  const items = (list) =>
+    list
+      .map(
+        (i) => `<li class="brief-item brief-item--${esc(i.color)}">
+          <p><span aria-hidden="true">${esc(i.emoji || "")}</span> <a href="${esc(httpsOnly(i.url) ?? "#")}" target="_blank" rel="noopener"><strong>${esc(i.headline)}</strong></a>
+            <span class="brief-meta">${esc(i.impact)}/10 · ${esc(i.category)}</span></p>
+          <p class="brief-why">${esc(i.why)}</p>
+          <p class="muted brief-src">${esc(i.source)}</p></li>`,
+      )
+      .join("");
+  const failed = Object.entries(b?.sources ?? {}).filter(([, v]) => v === "failed").map(([k]) => k);
+  const canBack = b && (brief.hist ? days.indexOf(b.date) > 0 || (days.length && !days.includes(b.date)) : true);
+  const canFwd = b && brief.latest && b.date < brief.latest.date;
+  body.innerHTML = `
+    <div class="brief-bar">
+      <button class="btn btn-sm" type="button" data-act="prev" aria-label="Earlier brief" ${canBack ? "" : "disabled"}>‹</button>
+      <strong class="brief-day">${b ? `Daily Brief — ${esc(briefDate(b.date))}` : "No brief yet"}</strong>
+      <button class="btn btn-sm" type="button" data-act="next" aria-label="Later brief" ${canFwd ? "" : "disabled"}>›</button>
+      <button class="btn btn-sm" type="button" data-act="run" ${brief.running ? "disabled" : ""}>${brief.running ? "Running…" : "Run now"}</button>
+    </div>
+    ${brief.msg ? `<p class="muted brief-msg" role="status">${esc(brief.msg)}</p>` : ""}
+    ${
+      !b
+        ? `<p class="muted">The brief is built every morning by the Daily brief workflow. Press Run now to build yesterday's.</p>`
+        : `${b.items.length ? `<ol class="brief-list">${items(b.items)}</ol>` : `<p>Nothing relevant was reported that day.</p>`}
+           <p class="brief-bottom"><strong>Bottom line:</strong> ${esc(b.bottomLine)}</p>
+           ${b.more?.length ? `<details class="brief-more"><summary>${b.more.length} more, lower impact</summary><ol class="brief-list">${items(b.more)}</ol></details>` : ""}
+           <p class="muted brief-src">Built ${esc(new Date(b.syncedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}${failed.length ? ` · couldn't reach ${esc(failed.join(", "))}` : ""}</p>`
+    }`;
+  body.querySelector('[data-act="prev"]').addEventListener("click", () => moveBrief(body, b, -1));
+  body.querySelector('[data-act="next"]').addEventListener("click", () => moveBrief(body, b, 1));
+  body.querySelector('[data-act="run"]').addEventListener("click", () => runBrief(body));
+}
+
+async function moveBrief(body, b, dir) {
+  try {
+    brief.hist ??= (await readBriefDoc("brief_hist")) ?? { days: {} };
+  } catch (err) {
+    brief.msg = err?.message || String(err);
+    return renderBrief(body);
+  }
+  const days = Object.keys(brief.hist.days).sort();
+  const at = days.indexOf(b.date);
+  const next = at === -1 ? (dir < 0 ? days.filter((d) => d < b.date).pop() : days.find((d) => d > b.date)) : days[at + dir];
+  if (next) brief.day = next;
+  brief.msg = next ? "" : "No other briefs saved.";
+  renderBrief(body);
+}
+
+async function runBrief(body) {
+  brief.running = true;
+  brief.msg = "Starting the Daily brief workflow…";
+  renderBrief(body);
+  try {
+    const token = (await owner.readDoc("private", "github"))?.token;
+    if (!token) throw new Error("No GitHub token saved yet. Connect GitHub on the Projects tab first.");
+    const before = brief.latest?.syncedAt;
+    const res = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${BRIEF_WORKFLOW}/dispatches`, {
+      method: "POST",
+      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main" }),
+    });
+    if (res.status === 403 || res.status === 404) throw new Error("Your GitHub token can't start workflows. Give it Actions: Read and write for this repository.");
+    if (!res.ok) throw new Error(`GitHub said ${res.status}.`);
+    brief.msg = "Running. This takes about a minute…";
+    renderBrief(body);
+    for (let k = 0; k < 24; k++) {
+      await new Promise((r) => setTimeout(r, 10000));
+      const latest = await readBriefDoc("brief_latest");
+      if (latest && latest.syncedAt !== before) {
+        Object.assign(brief, { latest, hist: null, day: null, msg: "" });
+        return;
+      }
+    }
+    brief.msg = "Still running. Check the Daily brief run under the repo's Actions tab.";
+  } catch (err) {
+    brief.msg = err?.message || String(err);
+  } finally {
+    brief.running = false;
+    const live = document.querySelector(".widget--brief .widget-body");
+    if (live) renderBrief(live);
+  }
 }
 
 // ---------- weather (Open-Meteo: free, no key) ----------
