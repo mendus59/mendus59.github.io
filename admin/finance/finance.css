@@ -180,3 +180,8 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .sub-ctl select { font-size: 0.78rem; padding: 1px 4px; background: transparent; border: 1px solid var(--chip); border-radius: 6px; color: inherit; max-width: 9.5rem; }
 .sub-ctl .sub-rename { font-size: 0.78rem; }
 .sub-name-in { font-size: 0.8rem; padding: 1px 6px; max-width: 12rem; border: 1px solid var(--chip); border-radius: 6px; background: transparent; color: inherit; }
+.sub-row { align-items: flex-start; }
+.sub-btns { display: flex; flex-direction: column; gap: 4px; }
+#subAudit h3 { margin: 18px 0 4px; font-size: 1rem; }
+.tag-pill { background: color-mix(in srgb, var(--fin-pos) 12%, transparent); }
+[data-tag][hidden] { display: none !important; }

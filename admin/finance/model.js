@@ -5,7 +5,7 @@
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
 import { categorize, EXCLUDED, processorOf, receiptSeries, KNOWN_YEARLY } from "./categorize.js";
 import { unusualCharges, balanceSwings } from "./outliers.js";
-import { insights, addMonthsDay } from "./insights.js";
+import { insights, addMonthsDay, tagOf } from "./insights.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -653,17 +653,44 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   // Your corrections to what was found: another frequency, or not a subscription at all.
   const subFix = ov.subs || {};
   const hiddenSubs = [];
+  // Ones you unsubscribed from: kept out of the lists, with a warning if a charge came after you cancelled.
+  const cancelledSubs = [];
+  const PER_Y = { weekly: 52, monthly: 12, quarterly: 4, annual: 1 };
   for (let i = recurring.length - 1; i >= 0; i--) {
     const r = recurring[i];
+    if (r.manual || r.marked) r.confirmed = 1;
     const fix = subFix[r.key];
     if (!fix) continue;
+    if (fix.label) r.label = fix.label;
+    if (fix.ok || fix.kind || fix.freq || fix.label || fix.tag) r.confirmed = 1;
+    if (fix.cancel) {
+      const after = r.hist.filter((h) => h.d > fix.cancel);
+      cancelledSubs.push({
+        key: r.key, name: r.name, label: r.label, amount: r.amount, freq: r.freq, kind: r.kind, via: r.via, g: r.g, receipts: r.receipts, cancelledOn: fix.cancel,
+        yearly: r2(r.amount * (PER_Y[r.freq] || (r.every ? 365 / r.every : 0))), ...(after.length ? { chargedAfter: after.at(-1) } : {}),
+      });
+      recurring.splice(i, 1);
+      continue;
+    }
     if (fix.off) {
       hiddenSubs.push({ key: r.key, name: r.name });
       recurring.splice(i, 1);
     } else if (STEP[fix.freq] && fix.freq !== r.freq) Object.assign(r, { freq: fix.freq, next: roll(stepFrom(r.hist.at(-1).d, fix.freq), fix.freq), fixed: 1 });
     if (fix.kind && recurring[i] === r) Object.assign(r, { kind: fix.kind, kindFixed: 1 });
-    if (fix.label && recurring[i] === r) r.label = fix.label;
   }
+  // Tags (Streaming, Music, …): yours if you set one, else from the name.
+  for (const r of recurring) {
+    const t = subFix[r.key]?.tag;
+    r.tag = t === "none" ? null : t || tagOf(`${r.label || ""} ${r.name}`);
+    if (t) r.tagFixed = 1;
+  }
+  const lateCharges = cancelledSubs.filter((c) => c.chargedAfter);
+  if (lateCharges.length)
+    alerts.push({
+      level: "warn",
+      title: "Charged after you unsubscribed:",
+      text: lateCharges.map((c) => `${c.label || c.name} ${money(c.chargedAfter.amt)} on ${c.chargedAfter.d} (cancelled ${c.cancelledOn})`).join("; ") + ". Check that the cancellation went through; see Spending → Subscription audit.",
+    });
   // Renewal, trial-ending and price-change emails: the date and amount they name.
   const notes = (raw.notices?.notices || []).filter((n) => n.d >= plusDays(today, -400)).sort((a, b) => a.d.localeCompare(b.d));
   const loose = [];
@@ -687,12 +714,13 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const renewals = [
     ...recurring
       .filter((r) => r.kind !== "reload" && STEP[r.freq] && r.freq !== "weekly" && (r.missed || (r.next >= plusDays(today, -3) && r.next <= horizon)))
-      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, kindFixed: r.kindFixed, fixed: r.fixed, manualId: r.manualId, label: r.label, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
+      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, kindFixed: r.kindFixed, fixed: r.fixed, manualId: r.manualId, label: r.label, tag: r.tag, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
     ...[...lastByName.entries()]
       .map(([k, n]) => ({ n, key: `notice:${k}`, fix: subFix[`notice:${k}`] || {} }))
       .filter(({ n, key, fix }) => {
         if (fix.off) hiddenSubs.push({ key, name: n.m });
-        return !fix.off;
+        if (fix.cancel) cancelledSubs.push({ key, name: n.m, label: fix.label, amount: n.amt || 0, freq: n.fq || "", kind: "subscription", cancelledOn: fix.cancel, yearly: r2((n.amt || 0) * (PER_Y[n.fq] || 0)) });
+        return !fix.off && !fix.cancel;
       })
       .map(({ n, key, fix }) => ({ name: n.m, d: n.on, amount: n.amt || 0, freq: fix.freq || n.fq || "", kind: fix.kind || (n.kind === "trial" ? "trial" : "subscription"), ...(fix.label ? { label: fix.label } : {}), kindFixed: fix.kind ? 1 : 0, fixed: fix.freq ? 1 : 0, key, via: n.via, notice: { kind: n.kind, d: n.d, g: n.g, on: n.on, s: n.s }, onlyNotice: 1 })),
   ].sort((a, b) => b.missed - a.missed || a.d.localeCompare(b.d));
@@ -834,6 +862,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     recurring,
     renewals,
     hiddenSubs,
+    cancelledSubs,
     allAccounts,
     debts,
     jointDeposits,
