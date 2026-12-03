@@ -112,12 +112,14 @@ class GmailError extends Error {
 async function gmail(path, query = {}) {
   return call(path, { query });
 }
-// Gmail allows 250 quota units a second per user; reads cost 5. Calls are spaced to ~120 units a second.
+// Gmail's per-user quota is in units per minute (reads cost 5). The pace adapts: it starts at 60 units a second, slows
+// by 30% whenever Gmail says slow down, and creeps back up while requests succeed.
+let rate = 60;
 let nextSlot = 0;
 async function pace(units) {
   const now = Date.now();
   const at = Math.max(now, nextSlot);
-  nextSlot = at + (units / 120) * 1000;
+  nextSlot = at + (units / rate) * 1000;
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
 const tally = { receipt: 0, none: 0, failed: 0, waits: 0 };
@@ -134,12 +136,16 @@ async function call(path, { method = "GET", query = {}, body } = {}) {
       if (attempt < 2) continue;
       throw err;
     }
-    if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
+    if (res.ok) {
+      rate = Math.min(60, rate * 1.01);
+      return res.status === 204 ? null : res.json().catch(() => null);
+    }
     // Per-minute quota (429, or 403 "rateLimitExceeded"/"Quota exceeded"): wait it out.
     const errText = res.status === 403 ? await res.text() : "";
     if ((res.status === 429 || /rateLimit|quota/i.test(errText)) && attempt < 6) {
       tally.waits++;
-      const wait = Math.min(65000, 10000 * (attempt + 1));
+      rate = Math.max(10, rate * 0.7);
+      const wait = Math.min(60000, 5000 * (attempt + 1));
       nextSlot = Math.max(nextSlot, Date.now() + wait);
       continue;
     }

@@ -42,13 +42,13 @@ export function explain(err) {
 
 // Gmail allows 250 quota units a second per user (15,000 a minute). Reads cost 5, batchModify 50, send 100.
 // Calls are spaced to stay near 150 units a second, so a big scan runs steadily instead of hitting the limit.
-const UNITS_PER_SEC = 150;
+let unitsPerSec = 60; // adapts: down 30% when Gmail says slow down, back up while requests succeed
 const COST = (path, method) => (/batchModify/.test(path) ? 50 : /send$/.test(path) ? 100 : method === "POST" ? 10 : 5);
 let nextSlot = 0;
 async function throttle(units) {
   const now = Date.now();
   const at = Math.max(now, nextSlot);
-  nextSlot = at + (units / UNITS_PER_SEC) * 1000;
+  nextSlot = at + (units / unitsPerSec) * 1000;
   if (at > now) await sleep(at - now);
 }
 // Shown while waiting out Gmail's per-minute limit (set by the page).
@@ -70,12 +70,16 @@ export async function api(path, { method = "GET", body, query } = {}) {
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
+    if (res.ok) {
+      unitsPerSec = Math.min(60, unitsPerSec * 1.01);
+      return res.status === 204 ? null : res.json().catch(() => null);
+    }
     const j = await res.json().catch(() => ({}));
     const reason = j?.error?.errors?.[0]?.reason || j?.error?.status || "";
     // Over the per-minute limit anyway (another app, or several tabs): pause everything, then retry.
     if (isQuota(res.status, reason, j?.error?.message) && attempt < 6) {
-      const wait = Math.min(65000, 10000 * (attempt + 1));
+      unitsPerSec = Math.max(10, unitsPerSec * 0.7);
+      const wait = Math.min(60000, 5000 * (attempt + 1));
       nextSlot = Math.max(nextSlot, Date.now() + wait);
       onWait(Math.round(wait / 1000));
       continue;
