@@ -17,6 +17,7 @@ const env = process.env;
 const TASK = env.TASK || "receipts";
 const READ_DAYS = 1830; // receipt details are read for the last 5 years
 const READ_CAP = 6000; // emails read per run; a bigger backlog continues on the next run
+const WORKERS = 2; // Gmail also limits simultaneous requests per user; two at a time avoids most slow-downs
 const CHUNK = 250; // progress is saved after every chunk
 const TIME_BUDGET = 20 * 60000; // stop reading after 20 minutes (the job's limit is 30)
 const KEEP_DAYS = 760; // matches the finance sync's 24 months of transactions
@@ -144,6 +145,8 @@ async function call(path, { method = "GET", query = {}, body } = {}) {
     const errText = res.status === 403 ? await res.text() : "";
     if ((res.status === 429 || /rateLimit|quota/i.test(errText)) && attempt < 6) {
       tally.waits++;
+      // Google's reason (generic text, no mail content) shows whether it's the per-minute or the concurrent-request limit.
+      if (tally.waits <= 2) log(`Gmail slow-down: ${errText.match(/"message":\s*"([^"]{0,160})/)?.[1] || res.status}`);
       rate = Math.max(10, rate * 0.7);
       const wait = Math.min(60000, 5000 * (attempt + 1));
       nextSlot = Math.max(nextSlot, Date.now() + wait);
@@ -232,8 +235,8 @@ async function receipts() {
     const chunk = todo.slice(done, done + CHUNK);
     const t0 = Date.now();
     await Promise.all(
-      Array.from({ length: 6 }, async (_, w) => {
-        for (let i = w; i < chunk.length; i += 6) {
+      Array.from({ length: WORKERS }, async (_, w) => {
+        for (let i = w; i < chunk.length; i += WORKERS) {
           try {
             const m = await gmail(`messages/${chunk[i]}`, { format: "full", fields: "id,internalDate,payload" });
             const h = {};

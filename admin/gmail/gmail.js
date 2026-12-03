@@ -95,8 +95,11 @@ async function startWorkflow(task) {
 }
 
 async function runAndWait(task, progress) {
-  const started = Date.now();
-  await startWorkflow(task);
+  let started = Date.now();
+  // A scan already running (saved progress, under the job's 30-minute limit): follow it instead of restarting it.
+  const cur = await readJsonDoc("gmail_status");
+  if (task !== "link" && cur?.state === "running" && Date.now() - new Date(cur.startedAt).getTime() < 25 * 60000) started = new Date(cur.startedAt).getTime();
+  else await startWorkflow(task);
   progress("Waiting for GitHub to start…");
   for (let i = 0; i < 240; i++) {
     await new Promise((r) => setTimeout(r, 4000));
