@@ -119,8 +119,8 @@ sets them up the first time.
 
 - **Dashboard** (the default tab, meant as the browser's new-tab page): a search bar (Google by default; DuckDuckGo,
   Bing, Brave, Kagi, Perplexity or any `https://…%s` address under Customize) and widgets that can be added, removed,
-  made wide or narrow, and dragged into any order: clock, weather (Open-Meteo, no key), bookmarks, notes and private
-  tools. Layout and settings live in the owner-only Firestore doc `private/dashboard`; private tool links stay in
+  made wide or narrow, and dragged into any order: clock, weather (Open-Meteo, no key), bookmarks, notes, private
+  tools and the [daily brief](#daily-brief). Layout and settings live in the owner-only Firestore doc `private/dashboard`; private tool links stay in
   `private/tools` as `{ list: [{ name, url, group?, note? }] }`, never in this repo. A tool link only hides where a
   tool is; the tool still needs its own sign-in. [`extensions/new-tab/`](extensions/new-tab/) is a no-permission
   Chrome/Edge extension that opens the dashboard in every new tab.
@@ -222,6 +222,25 @@ app visits, GitHub repo traffic, commits, forks, stars, release downloads and Fi
   `GOATCOUNTER_API_KEY` (GoatCounter API token with **Read statistics**). Variable `GOATCOUNTER_SITE` overrides the
   site code (default `patmendus`). Without them the sync still collects everything else.
 - Local test without Firebase: `DRY_RUN=<folder> ONLY=<slug,slug> node scripts/apps/sync.mjs` writes the docs as JSON files.
+
+## Daily brief
+
+The dashboard's **Daily brief** widget shows yesterday's (Pacific) news that could affect an IAM / Okta integrations
+role at Disney: job cuts, leadership, strategy and workforce news at Disney; Okta incidents, advisories and product
+news; identity/SSO vulnerabilities and attacks; security incidents at Disney brands; and IAM vendor news. It costs
+nothing to run and uses no AI.
+
+- **Sync**: [`brief-sync.yml`](.github/workflows/brief-sync.yml) runs [`scripts/brief/sync.mjs`](scripts/brief/sync.mjs)
+  every morning and when the widget's **Run now** starts it (Actions → Daily brief → Run workflow also takes a date to
+  rebuild an older day). Sources: Google News RSS searches, CISA's Known Exploited Vulnerabilities catalog, NVD
+  (identity-related CVEs, CVSS 7+) and Okta's security advisories feed.
+- **Scoring**: keyword rules in the script give each item a color (🟢 good, 🟡 possibly concerning, 🔴 pay attention,
+  🔵 Disney but not the role), a category and a 1–10 impact. Near-duplicate headlines are merged. The brief keeps the
+  top 5 by impact (every item above 8 when there are three or more of them), lists the rest under "More", and ends
+  with a one-line bottom line. To tune it, edit `SEARCHES` and the rule lists at the top of the script.
+- **Storage**: owner-only Firestore docs `private/brief_latest` and `private/brief_hist` (the last 60 days, for the
+  widget's ‹ › buttons). It needs only the existing `FIREBASE_SERVICE_ACCOUNT` secret.
+- Local test without Firebase: `DRY_RUN=<folder> BRIEF_DATE=YYYY-MM-DD node scripts/brief/sync.mjs`.
 
 ## Run locally
 

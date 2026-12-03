@@ -1,0 +1,39 @@
+# Daily IAM news brief (dashboard widget on /admin/): free news feeds plus keyword rules, no AI. Writes owner-only
+# Firestore docs private/brief_latest and private/brief_hist. Runs every morning and when the widget's "Run now"
+# starts it; pass a date to rebuild an older day. See scripts/brief/sync.mjs.
+name: Daily brief
+
+on:
+  schedule:
+    - cron: "23 13 * * *" # about 5:23 AM Pacific (6:23 in summer), after the previous day has ended
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Day to brief, YYYY-MM-DD (blank = yesterday, Pacific)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brief-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/brief
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build brief
+        run: node scripts/brief/sync.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BRIEF_DATE: ${{ inputs.date }}
