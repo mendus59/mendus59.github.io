@@ -230,6 +230,10 @@ function subscriptionAudit(c) {
       increase,
       group,
       kept: !!seen[`sub:${r.key}`],
+      via: r.via,
+      g: r.g,
+      receipts: r.receipts,
+      rsub: r.rsub,
     };
   });
   const groups = {};

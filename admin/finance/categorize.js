@@ -3,11 +3,18 @@
 //   2. Amazon charges matched to your Amazon order history (private/fin_amazon, plus Amazon order emails) and split by
 //      item rules (config amazonRules: [{ cat, match }], amazonDefault),
 //   2b. other charges matched to purchase receipts from Gmail (private/fin_receipts, from the Gmail receipt scan):
-//      the receipt's merchant and items feed the item rules and text rules,
+//      the receipt's merchant, subject and items feed the item rules and text rules; with no rule, a receipt that reads
+//      like a subscription goes to your Subscriptions category (if you use one), and otherwise the receipt's words pick a
+//      category (RECEIPT_HINTS) for charges whose Plaid category can't be trusted: ones paid through PayPal, Apple,
+//      Square and the like (Plaid sees the payment service, not the merchant), or ones Plaid calls a transfer.
+//      Charges through a payment service with no email of their own, but the same amount as one with a subscription
+//      receipt, are named after it too (marked inferred),
 //   3. your text rules (config catRules: [{ cat, match }]) for everything else.
 // Categories are stored as codes like Plaid's (HOUSEHOLD, FOOD_AND_DRINK); EXCLUDED means "not spending".
 
 export const EXCLUDED = "EXCLUDED";
+// Opens a receipt's email in Gmail (the account signed in first in that browser).
+export const receiptUrl = (g) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(g)}`;
 export const PLAID_CATEGORIES = [
   "BANK_FEES", "ENTERTAINMENT", "FOOD_AND_DRINK", "GENERAL_MERCHANDISE", "GENERAL_SERVICES", "GOVERNMENT_AND_NON_PROFIT",
   "HOME_IMPROVEMENT", "INCOME", "LOAN_PAYMENTS", "MEDICAL", "PERSONAL_CARE", "RENT_AND_UTILITIES", "TRANSFER_IN",
@@ -54,8 +61,9 @@ function amazonGroups(orders) {
       if (!byShip.has(k)) byShip.set(k, []);
       byShip.get(k).push(it);
     }
-    for (const [d, items] of byShip) groups.push({ order: o.id, d, items, total: r2(items.reduce((s, x) => s + x.v, 0)) });
-    if (byShip.size > 1) groups.push({ order: o.id, d: o.date, items: o.items, total: r2(o.items.reduce((s, x) => s + x.v, 0)) });
+    const g = o.g ? { g: o.g } : {};
+    for (const [d, items] of byShip) groups.push({ order: o.id, d, items, total: r2(items.reduce((s, x) => s + x.v, 0)), ...g });
+    if (byShip.size > 1) groups.push({ order: o.id, d: o.date, items: o.items, total: r2(o.items.reduce((s, x) => s + x.v, 0)), ...g });
   }
   return groups;
 }
@@ -116,7 +124,7 @@ function withEmailOrders(amazon, receipts) {
     have.add(r.amz);
     const sum = r.items.reduce((s, x) => s + x.v, 0);
     const items = sum > 0 ? r.items.map((x) => ({ t: x.t, v: r2((x.v * r.total) / sum) })) : [{ t: "Amazon order", v: r.total }];
-    orders.push({ id: r.amz, date: r.d, items, email: true });
+    orders.push({ id: r.amz, date: r.d, items, email: true, g: r.g });
   }
   return orders;
 }
@@ -132,18 +140,83 @@ function sameMerchant(r, t) {
   return names.some((w) => text.includes(w)) || (squash(r.m).length >= 4 && flat.includes(squash(r.m)));
 }
 // Card processors that hide the real merchant; a matched receipt names it.
-export const isProcessor = (t) => /paypal|^sq \*|\bsq \*|square|stripe|venmo|google \*|apple\.com\/bill|\btst\*|toast|shopify|patreon/i.test(textOf(t));
+const PROCESSORS = [
+  ["PayPal", /paypal|\bpp\*/i],
+  ["Venmo", /venmo/i],
+  ["Square", /^sq \*|\bsq \*|square/i],
+  ["Cash App", /cash app|square cash/i],
+  ["Stripe", /stripe/i],
+  ["Google", /google \*|google play|googleplay/i],
+  ["Apple", /apple\.com\/bill|apple\.com bill|itunes/i],
+  ["Toast", /\btst\*|toast/i],
+  ["Shopify", /shopify/i],
+  ["Patreon", /patreon/i],
+];
+export const processorOf = (t) => PROCESSORS.find(([, re]) => re.test(textOf(t)))?.[0] || "";
+export const isProcessor = (t) => !!processorOf(t);
+const sameService = (a, b) => !!a && !!b && squash(a) === squash(b);
+
+// Words in a receipt (merchant, subject, items) that point to a category, for charges Plaid can't see behind.
+export const RECEIPT_HINTS = [
+  ["ENTERTAINMENT", "ENTERTAINMENT_TV_AND_MOVIES", /crunchyroll|funimation|netflix|hulu|disney\+|disney plus|hbo max|\bhbo\b|paramount\+|paramount plus|peacock|youtube tv|sling tv|fubo|britbox|starz|showtime|apple tv|prime video|mubi|criterion channel|dropout|nebula|curiositystream|fandango|amc theatres|regal cinemas|cinemark|movie ticket/i],
+  ["ENTERTAINMENT", "ENTERTAINMENT_MUSIC_AND_AUDIO", /spotify|apple music|youtube music|youtube premium|pandora|tidal|siriusxm|sirius xm|audible|bandcamp|soundcloud|deezer|qobuz/i],
+  ["ENTERTAINMENT", "ENTERTAINMENT_VIDEO_GAMES", /steampowered|steam purchase|steam games|playstation|xbox|nintendo|epic games|humble bundle|gog\.com|blizzard|battle\.net|riot games|twitch|itch\.io|game pass|ea play|ubisoft|roblox|minecraft/i],
+  ["ENTERTAINMENT", "ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS", /ticketmaster|stubhub|seatgeek|eventbrite|axs\.com|live nation|museum|admission/i],
+  ["ENTERTAINMENT", "ENTERTAINMENT_OTHER_ENTERTAINMENT", /patreon|ko-fi|onlyfans|substack|kickstarter|backerkit/i],
+  ["FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", /instacart|grocery|groceries|safeway|kroger|whole foods|trader joe|fred meyer|qfc|albertsons|costco|winco|aldi|hellofresh|blue apron|factor_|thrive market/i],
+  ["FOOD_AND_DRINK", "FOOD_AND_DRINK_COFFEE", /starbucks|coffee|espresso|latte|cafe|caf\u00e9|dutch bros|peet'?s/i],
+  ["FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT", /doordash|uber eats|ubereats|grubhub|postmates|seamless|caviar|restaurant|pizza|burger|taco|sushi|ramen|bistro|grill|kitchen|diner|brewing|taproom|toast tab/i],
+  ["TRANSPORTATION", "TRANSPORTATION_TAXIS_AND_RIDE_SHARES", /\blyft\b|uber(?! eats)\b|your trip with|ride receipt/i],
+  ["TRANSPORTATION", "TRANSPORTATION_PARKING", /parking|parkmobile|spothero|paybyphone/i],
+  ["TRANSPORTATION", "TRANSPORTATION_GAS", /gasoline|fuel|chevron|shell oil|arco|exxon|76 station|ev charging|chargepoint|electrify america|tesla supercharg/i],
+  ["TRAVEL", "TRAVEL_FLIGHTS", /airline|airlines|boarding pass|flight|alaska air|delta air|united\.com|southwest|jetblue|frontier air|spirit air/i],
+  ["TRAVEL", "TRAVEL_LODGING", /hotel|airbnb|vrbo|marriott|hilton|hyatt|ihg|booking\.com|expedia|hotels\.com|motel|resort/i],
+  ["TRAVEL", "TRAVEL_RENTAL_CARS", /rental car|car rental|hertz|enterprise rent|avis|budget rent|turo|zipcar/i],
+  ["MEDICAL", "MEDICAL_PHARMACIES_AND_SUPPLEMENTS", /pharmacy|prescription|\brx\b|cvs|walgreens|rite aid|supplement|vitamin/i],
+  ["MEDICAL", "MEDICAL_OTHER_MEDICAL", /clinic|copay|co-pay|medical|dental|dentist|orthodont|optometr|vision center|urgent care|hospital|therapy|counseling|mychart|lab corp|labcorp|quest diagnostics/i],
+  ["PERSONAL_CARE", "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS", /\bgym\b|fitness|peloton|strava|yoga|planet fitness|climbing|crossfit|classpass|whoop|fitbit premium/i],
+  ["PERSONAL_CARE", "PERSONAL_CARE_HAIR_AND_BEAUTY", /salon|haircut|barber|spa\b|massage|nail/i],
+  ["RENT_AND_UTILITIES", "RENT_AND_UTILITIES_TELEPHONE", /verizon|t-mobile|tmobile|mint mobile|google fi|visible wireless|cricket wireless|at&t wireless/i],
+  ["RENT_AND_UTILITIES", "RENT_AND_UTILITIES_INTERNET_AND_CABLE", /comcast|xfinity|spectrum|ziply|centurylink|starlink|google fiber|frontier internet/i],
+  ["RENT_AND_UTILITIES", "RENT_AND_UTILITIES_GAS_AND_ELECTRICITY", /electric|power bill|energy bill|puget sound energy|pg&e|natural gas/i],
+  ["RENT_AND_UTILITIES", "RENT_AND_UTILITIES_WATER", /water bill|sewer|utilities district/i],
+  ["GOVERNMENT_AND_NON_PROFIT", "GOVERNMENT_AND_NON_PROFIT_DONATIONS", /donation|donate|charity|nonprofit|non-profit|wikimedia|wikipedia|gofundme|givebutter|church|tithe/i],
+  ["GOVERNMENT_AND_NON_PROFIT", "GOVERNMENT_AND_NON_PROFIT_GOVERNMENT_DEPARTMENTS_AND_AGENCIES", /\bdmv\b|department of licensing|irs\b|tax payment|passport|permit fee|court fee/i],
+  ["GENERAL_SERVICES", "GENERAL_SERVICES_INSURANCE", /insurance|geico|progressive|state farm|allstate|lemonade|policy premium/i],
+  ["GENERAL_SERVICES", "GENERAL_SERVICES_OTHER_GENERAL_SERVICES", /openai|chatgpt|anthropic|claude\.ai|claude pro|github|gitlab|jetbrains|cursor|copilot|google one|google workspace|icloud|dropbox|onedrive|microsoft 365|office 365|adobe|canva|figma|notion|1password|lastpass|bitwarden|nordvpn|expressvpn|proton|namecheap|godaddy|squarespace|wix|cloudflare|digitalocean|linode|heroku|vercel|netlify|aws|amazon web services|domain|web hosting|backblaze|zoom|slack|grammarly|duolingo|headspace|calm\b/i],
+  ["GENERAL_SERVICES", "GENERAL_SERVICES_POSTAGE_AND_SHIPPING", /usps|ups store|fedex|postage|shipping label|pirate ship/i],
+  ["GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ELECTRONICS", /best buy|newegg|b&h photo|micro center|apple store|laptop|monitor|headphones|keyboard|graphics card/i],
+  ["GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES", /clothing|apparel|shirt|jeans|shoes|sneakers|jacket|uniqlo|old navy|gap\.com|nordstrom|rei\b|patagonia|nike|adidas/i],
+  ["GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_PET_SUPPLIES", /chewy|petco|petsmart|pet food|dog food|cat food|veterinar|\bvet\b/i],
+  ["GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_BOOKSTORES_AND_NEWSSTANDS", /bookshop|barnes & noble|powell'?s|kindle|ebook|book order/i],
+  ["GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES", /etsy|ebay|walmart\.com|target\.com|aliexpress|temu|wish\.com/i],
+  ["HOME_IMPROVEMENT", "HOME_IMPROVEMENT_HARDWARE", /home depot|lowe'?s|ace hardware|true value|harbor freight|menards/i],
+  ["HOME_IMPROVEMENT", "HOME_IMPROVEMENT_FURNITURE", /ikea|wayfair|furniture|mattress|west elm|crate & barrel|pottery barn/i],
+];
+export const receiptHint = (text) => RECEIPT_HINTS.find(([, , re]) => re.test(text)) || null;
+// Plaid categories that say nothing about what was bought.
+const vague = (t) => /^(|TRANSFER_OUT|TRANSFER_IN|OTHER)$/.test(t.c1 || "") || /OTHER_GENERAL_(MERCHANDISE|SERVICES)$/.test(t.c2 || "");
+const receiptText = (r) => `${r.m || ""} ${r.s || ""} ${(r.items || []).map((x) => x.t).join(" ")}`.toLowerCase();
+// A category from a receipt's words: its merchant and subject first, then (behind a payment service) its items.
+const hintFor = (r, proc) => receiptHint(`${r.m || ""} ${r.s || ""}`) || (proc ? receiptHint(receiptText(r)) : null);
+// What the transaction list shows for a charge's email: a link to it plus what it said.
+const rcInfo = (r, inferred) => ({ g: r.g, m: r.m, d: r.d, ...(r.via ? { via: r.via } : {}), ...(r.s ? { s: r.s } : {}), ...(r.sub ? { sub: 1 } : {}), ...(r.fq ? { fq: r.fq } : {}), ...(inferred ? { inf: 1 } : {}) });
+// The name to show for a receipt: its merchant, or for an app-store receipt with no merchant, the one item bought.
+const receiptName = (r) => (r.via && sameService(r.m, r.via) && r.items?.length === 1 ? r.items[0].t.replace(/\s*\(.*$/, "").slice(0, 60) : r.m);
 
 // Pairs other charges with email receipts: same amount, charged 3 days before to 10 days after the email, and either
-// the charge names the merchant or it's the only receipt with that amount in that window.
+// the charge names the merchant (or the payment service the receipt came through, like PayPal) or it's the only
+// receipt with that amount in that window.
 function matchReceipts(charges, receipts) {
   const pool = (receipts || []).filter((r) => !r.amz && r.total > 0);
   const used = new Set(),
     match = new Map();
   for (const t of charges) {
-    const near = pool.filter((r) => !used.has(r) && Math.abs(r.total - t.amt) < 0.015 && days(r.d, t.d) >= -3 && days(r.d, t.d) <= 10);
+    const proc = processorOf(t);
+    // A receipt from one payment service (Venmo, say) never pairs with a charge through another (PayPal).
+    const near = pool.filter((r) => !used.has(r) && Math.abs(r.total - t.amt) < 0.015 && days(r.d, t.d) >= -3 && days(r.d, t.d) <= 10 && !(proc && r.via && !sameService(r.via, proc)));
     if (!near.length) continue;
-    const named = near.filter((r) => sameMerchant(r, t));
+    const named = near.filter((r) => sameMerchant(r, t) || sameService(r.via, proc));
     const pick = (named.length ? named : near.length === 1 ? near : []).sort((a, b) => Math.abs(days(a.d, t.d)) - Math.abs(days(b.d, t.d)))[0];
     if (pick) {
       used.add(pick);
@@ -183,6 +256,24 @@ export function categorize(list, cfg, amazon, overrides, receipts) {
   const rmatch = matchReceipts(sorted.filter((t) => !fixes[t.id] && !isAmazon(t) && t.amt > 0), receipts?.receipts);
   stats.receipts = (receipts?.receipts || []).filter((r) => !r.amz).length;
   stats.receiptMatched = rmatch.size;
+  // Charges through a payment service with no email of their own take the name of a subscription receipt that matched
+  // another charge through the same service for the same amount (a month's receipt missing, say).
+  const inferred = new Map();
+  const bySvcAmt = new Map();
+  for (const t of sorted) {
+    const r = rmatch.get(t.id);
+    const proc = r && processorOf(t);
+    if (proc && r.sub) bySvcAmt.set(`${proc}|${t.amt.toFixed(2)}`, r);
+  }
+  for (const t of sorted) {
+    if (fixes[t.id] || rmatch.has(t.id) || !(t.amt > 0)) continue;
+    const proc = processorOf(t);
+    const r = proc && bySvcAmt.get(`${proc}|${t.amt.toFixed(2)}`);
+    if (r) inferred.set(t.id, r);
+  }
+  stats.receiptInferred = inferred.size;
+  // Your own Subscriptions category, if any rule uses one.
+  const subsCat = [...(cfg.catRules || []), ...(cfg.amazonRules || [])].map((x) => catCode(x.cat)).find((c) => c === "SUBSCRIPTIONS") || "";
   const itemRule = (it) => {
     if (it.c) return catCode(it.c);
     const r = ruleFor(cfg.amazonRules, it.t.toLowerCase());
@@ -194,17 +285,22 @@ export function categorize(list, cfg, amazon, overrides, receipts) {
       out.push({ ...t, c1: fixes[t.id], c2: undefined, via: "you" });
       continue;
     }
-    // A charge matched to an email receipt: the receipt names the merchant (behind PayPal, Square and the like)
-    // and its items; item rules split it, otherwise your text rules see the merchant and items too.
-    const r = rmatch.get(t.id);
+    // A charge matched to an email receipt (or, through a payment service, inferred from one): the receipt names the
+    // merchant behind PayPal, Square and the like, and its subject and items; item rules split it, otherwise your text
+    // rules, then a subscription receipt (to your Subscriptions category), then the receipt's own words decide.
+    const r = rmatch.get(t.id) || inferred.get(t.id);
     if (r) {
-      const named = isProcessor(t) ? { ...t, m: r.m } : t;
-      const items = r.items.length ? r.items : [{ t: r.m, v: r.total }];
-      const rule = ruleFor(cfg.catRules, `${textOf(named)} ${r.m} ${items.map((x) => x.t).join(" ")}`.toLowerCase());
-      const fallback = rule ? catCode(rule.cat) : "";
+      const inf = !rmatch.has(t.id);
+      const proc = processorOf(t);
+      const named = proc ? { ...t, m: receiptName(r) } : t;
+      const items = r.items.length ? r.items : [{ t: receiptName(r), v: r.total }];
+      const rule = ruleFor(cfg.catRules, `${textOf(named)} ${receiptText(r)}`);
+      const hint = !rule && (proc || vague(t)) ? hintFor(r, proc) : null;
+      const fallback = rule ? catCode(rule.cat) : r.sub && subsCat ? subsCat : hint ? hint[0] : "";
+      const sub2 = (c) => (hint && c === hint[0] ? hint[1] : undefined);
       const itemTotal = items.reduce((s, x) => s + x.v, 0);
       out.push(
-        ...splitByItems(named, items, itemTotal, itemRule, fallback, (c) => ({ c1: c || t.c1, c2: c ? undefined : t.c2, via: "receipt", rcpt: r.m, rg: r.g })),
+        ...splitByItems(named, items, itemTotal, itemRule, fallback, (c) => ({ c1: c || t.c1, c2: c ? sub2(c) : t.c2, via: "receipt", rc: rcInfo(r, inf), ...(proc ? { svc: proc } : {}) })),
       );
       continue;
     }
@@ -222,7 +318,7 @@ export function categorize(list, cfg, amazon, overrides, receipts) {
     // Group the items by category, then split the charge in proportion to each group's share of the order
     // (for an order paid in several charges, each charge is split the same way).
     const dflt = cfg.amazonDefault ? catCode(cfg.amazonDefault) : "";
-    out.push(...splitByItems(t, g.items, g.total, itemRule, dflt, (c) => ({ c1: c || t.c1, c2: c ? `${c}_AMAZON` : t.c2, order: g.order, via: "amazon" })));
+    out.push(...splitByItems(t, g.items, g.total, itemRule, dflt, (c) => ({ c1: c || t.c1, c2: c ? `${c}_AMAZON` : t.c2, order: g.order, via: "amazon", ...(g.g ? { rc: { g: g.g, m: "Amazon", d: g.d.slice(0, 10) } } : {}) })));
   }
   // A per-charge choice can also target one part of a split charge.
   for (const t of out) if (t.src && t.id !== t.src && fixes[t.id]) Object.assign(t, { c1: fixes[t.id], c2: undefined, via: "you" });

@@ -3,7 +3,7 @@
 // No numbers live in this file: the defaults below are placeholders until the owner saves Settings.
 
 import { estimateManual, netWorth, isDebtKind } from "./networth.js";
-import { categorize, EXCLUDED } from "./categorize.js";
+import { categorize, EXCLUDED, processorOf } from "./categorize.js";
 import { unusualCharges, balanceSwings } from "./outliers.js";
 import { insights } from "./insights.js";
 
@@ -416,9 +416,11 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     const mers = new Map();
     for (const t of l) {
       const n = t.m || t.n;
-      const e = mers.get(n) || { name: n, amount: 0, count: 0 };
+      const e = mers.get(n) || { name: n, amount: 0, count: 0, rc: 0 };
       e.amount += t.amt;
       if (t.amt > 0) e.count++;
+      if (t.amt > 0 && t.rc && !t.rc.inf) e.rc++;
+      if (t.svc) e.via = t.svc;
       mers.set(n, e);
     }
     spending.merchants[k] = [...mers.values()].map((e) => ({ ...e, amount: r2(e.amount) })).sort((a, b) => b.amount - a.amount).slice(0, 100);
@@ -456,26 +458,42 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     spending.tx[k] = listed
       .filter((t) => t.d.slice(0, 7) === k)
       .sort((a, b) => b.d.localeCompare(a.d))
-      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p, u: oddWhy.get(t.id) }));
+      .map((t) => ({ id: t.id, d: t.d, n: t.m || t.n, amt: t.amt, c: t.c1 || "", cat: t.c1 === EXCLUDED ? "Not spending" : pretty(t.c1), a: accountLabel(acct.get(t.a), cfg), via: t.via || "", items: t.items, p: !!t.p, u: oddWhy.get(t.id), ...(t.rc ? { rc: t.rc } : {}), ...(t.svc ? { svc: t.svc } : {}) }));
   spending.amazon = { ...fixed.amazon, orders: raw.amazon?.orders?.length || 0 };
 
-  // Recurring: the same merchant charged at a steady interval over more than 30 days.
+  // Recurring: the same merchant charged at a steady interval over more than 30 days. Charges through PayPal, Apple and
+  // other payment services go by the merchant their email receipt named; without one, by service and amount (so
+  // PayPal's many different payments don't blur into one). An email receipt that reads like a subscription is enough
+  // with two charges, or with one when it says how often it bills.
   const recurring = [];
   const groups = new Map();
   for (const t of sSpendClean.filter((t) => t.amt > 0 && !t.p && t.d >= addMonths(curKey, -13))) {
     // An Amazon charge matched to a single item (a channel subscription, Subscribe & Save) repeats by item, not by "Amazon".
-    const k = t.via === "amazon" && t.items?.length === 1 ? `amazon:${t.items[0].toLowerCase()}` : (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
+    const svc = !t.rc && processorOf(t);
+    const k =
+      t.via === "amazon" && t.items?.length === 1
+        ? `amazon:${t.items[0].toLowerCase()}`
+        : svc
+          ? `${svc.toLowerCase()} ${t.amt.toFixed(2)}`
+          : (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
+  const PERIOD = { weekly: 7, monthly: 30, quarterly: 91, annual: 365 };
   for (const [k, list] of groups) {
-    if (list.length < 2) continue;
     list.sort((a, b) => a.d.localeCompare(b.d));
-    const gaps = list.slice(1).map((t, i) => daysBetween(list[i].d, t.d));
+    const rsub = list.some((t) => t.rc?.sub);
+    const rfq = list.findLast((t) => t.rc?.fq)?.rc.fq;
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-    const g = med(gaps);
-    const freq = g >= 6 && g <= 8 ? "weekly" : g >= 25 && g <= 35 ? "monthly" : g >= 80 && g <= 100 ? "quarterly" : g >= 350 && g <= 380 ? "annual" : null;
-    if (!freq || (freq !== "annual" && list.length < 3) || daysBetween(list[0].d, list.at(-1).d) <= 30) continue;
+    let freq = null;
+    if (list.length >= 2) {
+      const gaps = list.slice(1).map((t, i) => daysBetween(list[i].d, t.d));
+      const g = med(gaps);
+      freq = g >= 6 && g <= 8 ? "weekly" : g >= 25 && g <= 35 ? "monthly" : g >= 80 && g <= 100 ? "quarterly" : g >= 350 && g <= 380 ? "annual" : null;
+      if (!freq && rsub && rfq && Math.abs(g - PERIOD[rfq]) <= PERIOD[rfq] * 0.3) freq = rfq;
+      if (!freq || (!rsub && ((freq !== "annual" && list.length < 3) || daysBetween(list[0].d, list.at(-1).d) <= 30))) continue;
+    } else if (rsub && rfq && rfq !== "weekly" && daysBetween(list[0].d, today) <= PERIOD[rfq] + 15) freq = rfq;
+    else continue;
     const amt = med(list.map((t) => t.amt));
     if (list.slice(-3).some((t) => Math.abs(t.amt - amt) > amt * 0.25)) continue;
     const last = list.at(-1);
@@ -486,7 +504,16 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     else next = new Date(new Date(`${last.d}T12:00:00`).getTime() + step * 864e5).toISOString().slice(0, 10);
     if (daysBetween(next, today) > (freq === "quarterly" ? 120 : 45)) continue; // stopped
     const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(last.c1) || /INSURANCE/.test(last.c2 || "");
-    recurring.push({ name: k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal", key: k, a: last.a, src: last.src || last.id, hist: list.map((t) => ({ d: t.d, amt: r2(t.amt), id: t.src || t.id })) });
+    const svc = last.svc || processorOf(last);
+    const withRc = list.filter((t) => t.rc?.g && !t.rc.inf);
+    const name = k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : !last.rc && svc ? `${svc} payment of ${money(last.amt)}` : last.m || last.n;
+    recurring.push({
+      name, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, cat: pretty(last.c1), whose: role(last.a) === "joint" ? "joint" : "personal", key: k, a: last.a, src: last.src || last.id,
+      hist: list.map((t) => ({ d: t.d, amt: r2(t.amt), id: t.src || t.id })),
+      ...(svc ? { via: svc } : {}),
+      ...(withRc.length ? { g: withRc.at(-1).rc.g, receipts: withRc.length } : {}),
+      ...(rsub ? { rsub: 1 } : {}),
+    });
   }
 
   // ---- Accounts tab ----

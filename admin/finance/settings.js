@@ -152,7 +152,7 @@ export function renderSettings(root, ctx) {
     <h3>Email receipts</h3>
     <p class="muted fin-sub">${
       ctx.amazon?.receiptsAt
-        ? `Gmail receipts last scanned ${esc(String(ctx.amazon.receiptsAt).slice(0, 10))}. Matched ${ctx.amazon.receiptMatched || 0} charges to ${ctx.amazon.receipts || 0} receipts; their merchant and items feed the rules above (item rules apply to receipt items too), and Amazon order emails fill in orders missing from your upload.`
+        ? `Gmail receipts last scanned ${esc(String(ctx.amazon.receiptsAt).slice(0, 10))}. Matched ${ctx.amazon.receiptMatched || 0} charges to ${ctx.amazon.receipts || 0} receipts${ctx.amazon.receiptInferred ? ` (and named ${ctx.amazon.receiptInferred} more PayPal-style payments after a matching subscription receipt)` : ""}; their merchant, subject and items feed the rules above (item rules apply to receipt items too), a subscription receipt goes to your Subscriptions category if a rule uses one, and Amazon order emails fill in orders missing from your upload.`
         : "Link Gmail on the <a href=\"admin/gmail/#receipts\">Gmail page</a> and purchase emails are matched to charges every morning, showing which items each charge paid for."
     }</p>
     ${

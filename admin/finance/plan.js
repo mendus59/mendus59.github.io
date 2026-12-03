@@ -3,6 +3,7 @@
 // for what-if inputs, kept in this browser.
 
 import { WRITE_OFFS, PER_YEAR, addMonthsDay } from "./insights.js";
+import { subTags } from "./widgets.js";
 import { appendTaxPanels, formsFor, from1098 } from "./taxes.js";
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -577,7 +578,7 @@ export function appendSubAudit(root, snap, actions) {
         ? flagged
             .map(
               (i) =>
-                `<div class="fin-alert warn odd-row"><div><b>${esc(i.name)}</b> <span class="muted">${money(i.amount)} ${esc(i.freq)} · ${money0(i.yearly)} a year</span><br>${esc(flags(i).join("; ").replace(/^./, (c) => c.toUpperCase()))}.</div>${
+                `<div class="fin-alert warn odd-row"><div><b>${esc(i.name)}</b>${subTags(i)} <span class="muted">${money(i.amount)} ${esc(i.freq)} · ${money0(i.yearly)} a year</span><br>${esc(flags(i).join("; ").replace(/^./, (c) => c.toUpperCase()).replace(/([^?])$/, "$1."))}</div>${
                   i.kind === "subscription" && !i.kept && days(i.since, today) >= 180 && actions.keep ? `<button class="btn btn-sm" type="button" data-keep="${esc(i.key)}">Keep</button>` : ""
                 }</div>`,
             )
@@ -585,9 +586,9 @@ export function appendSubAudit(root, snap, actions) {
         : `<p class="muted fin-sub">Nothing stands out.</p>`
     }
     <details><summary>Every bill and subscription (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th></tr>${au.items
-      .map((i) => `<tr><td>${esc(i.name)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}</small></td><td>${money(i.amount)} ${esc(i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${esc(fmtDay(i.next))}</td></tr>`)
+      .map((i) => `<tr><td>${esc(i.name)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}</small></td><td>${money(i.amount)} ${esc(i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${esc(fmtDay(i.next))}</td></tr>`)
       .join("")}</table></div></details>
-    <p class="fin-note">Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed.</p>
+    <p class="fin-note">Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed. Payments through PayPal, Apple and the like are named from their email receipts (✉ opens the latest), and a receipt that reads like a subscription counts even before the charge has repeated three times.</p>
   </div>`;
   root.insertAdjacentHTML("beforeend", html);
   root.querySelectorAll("[data-keep]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.keep(b.dataset.keep))));
