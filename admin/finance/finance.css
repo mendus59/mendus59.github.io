@@ -185,3 +185,7 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #subAudit h3 { margin: 18px 0 4px; font-size: 1rem; }
 .tag-pill { background: color-mix(in srgb, var(--fin-pos) 12%, transparent); }
 [data-tag][hidden] { display: none !important; }
+/* Subscription menus: solid theme colors so the open list is readable in dark mode too */
+.sub-ctl select, .tx-rep, .sub-fix, #auditTag { background: var(--surface); color: var(--text); }
+.sub-ctl select option, .tx-rep option, .sub-fix option, #auditTag option, .viz-tbl select option { background: var(--surface); color: var(--text); }
+#renewals .viz-tbl td:nth-child(2), #renewals .viz-tbl th:nth-child(2), #subAudit .viz-tbl td:first-child, #subAudit .viz-tbl th:first-child { text-align: left; }
