@@ -16,7 +16,9 @@ import { fileReceipts } from "../../admin/gmail/file.js";
 const env = process.env;
 const TASK = env.TASK || "receipts";
 const READ_DAYS = 1830; // receipt details are read for the last 5 years
-const READ_CAP = 4000; // emails read per run; a bigger backlog continues on the next run
+const READ_CAP = 6000; // emails read per run; a bigger backlog continues on the next run
+const CHUNK = 250; // progress is saved after every chunk
+const TIME_BUDGET = 20 * 60000; // stop reading after 20 minutes (the job's limit is 30)
 const KEEP_DAYS = 760; // matches the finance sync's 24 months of transactions
 const MAX_RECEIPTS = 4000;
 const FILE_DAYS = 1830; // the first filing into the Receipts label reaches back 5 years
@@ -110,16 +112,35 @@ class GmailError extends Error {
 async function gmail(path, query = {}) {
   return call(path, { query });
 }
+// Gmail allows 250 quota units a second per user; reads cost 5. Calls are spaced to ~120 units a second.
+let nextSlot = 0;
+async function pace(units) {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + (units / 120) * 1000;
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+const tally = { receipt: 0, none: 0, failed: 0, waits: 0 };
 async function call(path, { method = "GET", query = {}, body } = {}) {
   const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`);
   for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { method, headers: { Authorization: `Bearer ${gmailToken}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    await pace(/batchModify/.test(path) ? 50 : 5);
+    let res;
+    try {
+      // A request that hangs would stall the whole run, so each one gets 30 seconds.
+      res = await fetch(url, { signal: AbortSignal.timeout(30000), method, headers: { Authorization: `Bearer ${gmailToken}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    } catch (err) {
+      if (attempt < 2) continue;
+      throw err;
+    }
     if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
     // Per-minute quota (429, or 403 "rateLimitExceeded"/"Quota exceeded"): wait it out.
     const errText = res.status === 403 ? await res.text() : "";
     if ((res.status === 429 || /rateLimit|quota/i.test(errText)) && attempt < 6) {
-      await new Promise((r) => setTimeout(r, Math.min(65000, 10000 * (attempt + 1))));
+      tally.waits++;
+      const wait = Math.min(65000, 10000 * (attempt + 1));
+      nextSlot = Math.max(nextSlot, Date.now() + wait);
       continue;
     }
     throw new GmailError(res.status, errText);
@@ -169,44 +190,62 @@ async function receipts() {
   log(`${ids.length} emails to read; reading ${todo.length} this run.`);
 
   const found = [];
-  const tally = { receipt: 0, none: 0, failed: 0 };
-  for (let i = 0; i < todo.length; i += 5) {
+  // Saves what's been read so far: every receipt in its year's doc (private/fin_receipts_YYYY); the main doc keeps the
+  // last ~2 years, which is all the finance tab can match against its 24 months of card charges.
+  const save = async (done) => {
+    const byYear = {};
+    for (const [y, list] of Object.entries(years)) byYear[y] = [...list];
+    for (const r of found) (byYear[r.d.slice(0, 4)] ||= []).some((x) => x.g === r.g) || byYear[r.d.slice(0, 4)].push(r);
+    for (const [y, list] of Object.entries(byYear)) {
+      list.sort((a, b) => a.d.localeCompare(b.d));
+      while (JSON.stringify(list).length > 900000) list.splice(0, 50);
+      await writeJson(`private/fin_receipts_${y}`, { receipts: list });
+    }
+    const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
+    store.receipts = Object.values(byYear).flat().filter((r) => r.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d)).slice(-MAX_RECEIPTS);
+    while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
+    store.years = Object.keys(byYear).sort();
+    store.count = Object.values(byYear).reduce((n, l) => n + l.length, 0);
+    store.backlog = ids.length - done;
+    store.scannedAt = new Date().toISOString();
+    store.by = "daily";
+    await writeJson("private/fin_receipts", store);
+    await writeJson("private/gmail_seen", { v: PARSER_VERSION, ids: [...seen] });
+    Object.assign(status, { progress: { done, of: todo.length, backlog: store.backlog, count: store.count } });
+    await saveStatus();
+  };
+
+  // Reads in chunks, saving after each, and stops cleanly before the job's time limit; the rest waits for the next run.
+  const started = Date.now();
+  let done = 0;
+  for (; done < todo.length; ) {
+    if (Date.now() - started > TIME_BUDGET) {
+      log("Time's up for this run; the rest continues next run.");
+      break;
+    }
+    const chunk = todo.slice(done, done + CHUNK);
+    const t0 = Date.now();
     await Promise.all(
-      todo.slice(i, i + 5).map(async (id) => {
-        try {
-          const m = await gmail(`messages/${id}`, { format: "full", fields: "id,internalDate,payload" });
-          const h = {};
-          for (const x of m.payload?.headers || []) h[x.name.toLowerCase()] = x.value;
-          const r = parseReceipt(m, h);
-          if (r) found.push(r), tally.receipt++;
-          else seen.add(id), tally.none++;
-        } catch {
-          tally.failed++;
+      Array.from({ length: 6 }, async (_, w) => {
+        for (let i = w; i < chunk.length; i += 6) {
+          try {
+            const m = await gmail(`messages/${chunk[i]}`, { format: "full", fields: "id,internalDate,payload" });
+            const h = {};
+            for (const x of m.payload?.headers || []) h[x.name.toLowerCase()] = x.value;
+            const r = parseReceipt(m, h);
+            if (r) found.push(r), tally.receipt++;
+            else seen.add(chunk[i]), tally.none++;
+          } catch {
+            tally.failed++;
+          }
         }
       }),
     );
-    await new Promise((r) => setTimeout(r, 250)); // stays near 15 reads a second, well under Gmail's per-user limit
+    done += chunk.length;
+    await save(done);
+    log(`Read ${done} of ${todo.length} (${Math.round((chunk.length / (Date.now() - t0)) * 1000)}/s): ${tally.receipt} receipts, ${tally.none} without a total, ${tally.failed} failed, ${tally.waits} slow-downs.`);
   }
-  log(`Read ${todo.length}: ${tally.receipt} receipts, ${tally.none} without a total, ${tally.failed} failed (retried next run).`);
-
-  // Every receipt goes in its year's doc (private/fin_receipts_YYYY); the main doc keeps the last ~2 years, which is
-  // all the finance tab can match against its 24 months of card charges.
-  for (const r of found) (years[r.d.slice(0, 4)] ||= []).push(r);
-  for (const [y, list] of Object.entries(years)) {
-    list.sort((a, b) => a.d.localeCompare(b.d));
-    while (JSON.stringify(list).length > 900000) list.splice(0, 50);
-    await writeJson(`private/fin_receipts_${y}`, { receipts: list });
-  }
-  const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
-  store.receipts = Object.values(years).flat().filter((r) => r.d >= cutoff).sort((a, b) => a.d.localeCompare(b.d)).slice(-MAX_RECEIPTS);
-  while (JSON.stringify(store).length > 900000) store.receipts.splice(0, 100);
-  store.years = Object.keys(years).sort();
-  store.count = Object.values(years).reduce((n, l) => n + l.length, 0);
-  store.backlog = ids.length - todo.length;
-  store.scannedAt = new Date().toISOString();
-  store.by = "daily";
-  await writeJson("private/fin_receipts", store);
-  await writeJson("private/gmail_seen", { v: PARSER_VERSION, ids: [...seen] });
+  if (!todo.length) await save(0);
   log(`Saved ${found.length} receipts (${store.count} total, ${store.backlog} emails left for later runs).`);
   return { added: found.length, total: store.count, backlog: store.backlog, ...filing };
 }
@@ -218,7 +257,12 @@ const saveStatus = () => writeJson("private/gmail_status", status);
 
 try {
   await saveStatus();
-  if (TASK === "link") await link();
+  if (TASK === "link") {
+    await link();
+    // The page stops waiting here; reading carries on in this run.
+    status.linked = true;
+    await saveStatus();
+  }
   Object.assign(status, await receipts(), { state: "ok" });
 } catch (err) {
   status.state = "error";
