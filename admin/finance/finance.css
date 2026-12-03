@@ -176,3 +176,7 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .sub-fix { font-size: 0.8rem; padding: 2px 4px; max-width: 9.5rem; }
 .missed-row td { background: color-mix(in srgb, var(--fin-amb) 10%, transparent); }
 #renewals td.nw { white-space: nowrap; }
+.sub-ctl { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sub-ctl select { font-size: 0.78rem; padding: 1px 4px; background: transparent; border: 1px solid var(--chip); border-radius: 6px; color: inherit; max-width: 9.5rem; }
+.sub-ctl .sub-rename { font-size: 0.78rem; }
+.sub-name-in { font-size: 0.8rem; padding: 1px 6px; max-width: 12rem; border: 1px solid var(--chip); border-radius: 6px; background: transparent; color: inherit; }

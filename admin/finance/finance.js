@@ -509,9 +509,16 @@ function subActions(redraw) {
       redraw();
     },
     setSub: async (key, fix) => {
+      // Type and frequency are set separately and kept together; "auto" clears one of them, null clears both.
       const subs = { ...(ov().subs || {}) };
-      if (fix) subs[key] = fix;
-      else delete subs[key];
+      if (!fix) delete subs[key];
+      else {
+        const next = { ...(subs[key] || {}), ...fix };
+        for (const [k, v] of Object.entries(next)) if (v === "auto" || v === null) delete next[k];
+        if (fix.off === 0) delete next.off;
+        if (Object.keys(next).length) subs[key] = next;
+        else delete subs[key];
+      }
       // A charge you marked yourself is simply unmarked.
       if (fix?.off && key.startsWith("tx:")) {
         const subTx = { ...(ov().subTx || {}) };

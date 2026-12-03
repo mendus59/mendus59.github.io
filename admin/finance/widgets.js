@@ -398,7 +398,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     : subs.length
       ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Amount</th><th>How often</th><th>Next</th></tr>${subs
           .sort((a, b) => b.amount - a.amount)
-          .map((r) => `<tr><td>${esc(r.name)}${subTags(r)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
+          .map((r) => `<tr><td>${subLabel(r)}${subTags(r)}${subFixSelect(r, actions)}</td>${cell(money(r.amount))}${cell(esc(r.freq))}${cell(esc(fmtDate(r.next)))}</tr>`)
           .join("")}</table></div><p class="fin-note">About ${money(sum(subs.map(monthlyCost)))} a month.</p>`
       : `<p class="muted">None found.</p>`;
   const today = new Date();
@@ -421,11 +421,14 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
             const list = bills.filter((r) => (r.whose === "joint" ? "joint" : "personal") === w);
             return list.length
               ? `<tr class="sec"><td colspan="2">${title}</td>${cell(money(sum(list.map((b) => b.amount))))}</tr>` +
-                  list.map((r) => `<tr><td>${esc(r.name)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`).join("")
+                  list.map((r) => `<tr><td>${subLabel(r)}${subTags(r)}${subFixSelect(r, actions)}</td>${cell(esc(fmtDate(r.next)))}${cell(money(r.amount))}</tr>`).join("")
               : "";
           })
           .join("")}<tr class="tot"><td>Total</td><td></td>${cell(money(sum(bills.map((b) => b.amount))))}</tr></table></div>`
       : `<p class="muted">Nothing expected in the next ${P.billDays} days.</p>`;
+
+  wireSubFix($("#subs"), actions);
+  wireSubFix($("#bills"), actions);
 
   // Budget
   const limits = budgets?.limits || {};
@@ -530,27 +533,79 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
   );
 }
 
-const FREQ_NAME = { weekly: "weekly", monthly: "monthly", quarterly: "every 3 months", annual: "yearly" };
-// A menu to correct a found subscription: another frequency, or not a subscription. Manual ones get "Remove".
+const FREQ_NAME = { weekly: "weekly", monthly: "monthly", quarterly: "every 3 months", annual: "yearly", irregular: "uneven" };
+// A subscription's name: your own name for it, if you gave one, with the name it's billed under beside it.
+export function subLabel(r, bold) {
+  const main = esc(r.label || r.name);
+  return `${bold ? `<b>${main}</b>` : main}${r.label ? ` <small class="muted">billed as ${esc(r.name)}</small>` : ""}`;
+}
+
+// Controls on every subscription or bill found: its type (subscription, bill, or not recurring at all) and how often
+// it bills. Each choice is remembered; "Automatic" goes back to what the dashboard worked out.
 export function subFixSelect(r, actions) {
   if (!actions?.setSub) return "";
-  if (r.manual) return `<button type="button" class="btn btn-sm" data-unman="${esc(r.manualId || r.key.slice(4))}">Remove</button>`;
-  if (r.onlyNotice) return "";
-  return `<select class="sub-fix" data-key="${esc(r.key)}" aria-label="Correct ${esc(r.name)}">${opts(
-    [["", "Correct…"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Yearly"], ["bill", "It's a bill"], ["subscription", "It's a subscription"], ["off", "Not a subscription"], ...(r.fixed ? [["reset", "Back to automatic"]] : [])].filter(([v]) => v !== r.freq),
-    "",
+  const name = esc(r.name);
+  const type = `<select class="sub-type" data-key="${esc(r.key)}"${r.manual ? ` data-man="${esc(r.manualId || r.key.slice(4))}"` : ""} aria-label="Type of ${name}" title="What this is">${opts(
+    [
+      ...(r.kind === "trial" ? [["trial", "Trial"]] : []),
+      ["subscription", "Subscription"],
+      ["bill", "Bill"],
+      ["reload", "Auto reload"],
+      ["off", r.manual ? "Remove" : "Not recurring"],
+      ...(r.kindFixed ? [["auto", "Automatic"]] : []),
+    ],
+    r.kind,
   )}</select>`;
+  const freq = `<select class="sub-freq" data-key="${esc(r.key)}" aria-label="How often ${name} bills" title="How often">${opts(
+    [...(r.freq ? [] : [["", "How often?"]]), ["weekly", "Weekly"], ["monthly", "Monthly"], ["quarterly", "Every 3 months"], ["annual", "Yearly"], ...(r.fixed ? [["auto", "Automatic"]] : [])],
+    r.freq || "",
+  )}</select>`;
+  const rename = `<button type="button" class="linkish sub-rename" data-key="${esc(r.key)}" data-label="${esc(r.label || "")}" title="Your own name for it; the billed name stays">✎ ${r.label ? "Rename" : "Name"}</button>`;
+  return `<span class="sub-ctl">${type}${r.manual || r.kind === "reload" ? "" : freq}${r.manual ? "" : rename}</span>`;
 }
 export function wireSubFix(root, actions) {
-  root.querySelectorAll(".sub-fix").forEach((sel) =>
+  if (!root || !actions?.setSub) return;
+  root.querySelectorAll(".sub-type").forEach((sel) =>
     sel.addEventListener("change", () => {
       const v = sel.value;
-      if (!v) return;
       sel.disabled = true;
-      actions.setSub(sel.dataset.key, v === "reset" ? null : v === "off" ? { off: 1 } : v === "bill" || v === "subscription" ? { kind: v } : { freq: v });
+      if (v === "off" && sel.dataset.man) return actions.removeManual(sel.dataset.man);
+      actions.setSub(sel.dataset.key, v === "off" ? { off: 1 } : { kind: v === "trial" ? "auto" : v });
     }),
   );
-  root.querySelectorAll("[data-unman]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.removeManual(b.dataset.unman))));
+  root.querySelectorAll(".sub-rename").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const inp = document.createElement("input");
+      inp.className = "sub-name-in";
+      inp.maxLength = 60;
+      inp.value = btn.dataset.label;
+      inp.placeholder = "Your name (blank = none)";
+      inp.setAttribute("aria-label", "Your name for this subscription");
+      btn.replaceWith(inp);
+      inp.focus();
+      let done = false;
+      const save = () => {
+        if (done) return;
+        done = true;
+        const v = inp.value.trim();
+        if (v === btn.dataset.label) return void inp.replaceWith(btn);
+        inp.disabled = true;
+        actions.setSub(btn.dataset.key, { label: v || "auto" });
+      };
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") save();
+        if (e.key === "Escape") (done = true), inp.replaceWith(btn);
+      });
+      inp.addEventListener("blur", save);
+    }),
+  );
+  root.querySelectorAll(".sub-freq").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      if (!sel.value) return;
+      sel.disabled = true;
+      actions.setSub(sel.dataset.key, { freq: sel.value });
+    }),
+  );
 }
 
 // Upcoming renewals: the next 60 days, ones that didn't come when expected, and renewal or trial emails for services
@@ -568,7 +623,7 @@ function drawRenewals(el, snap, actions) {
   const rows = list
     .map(
       (r) =>
-        `<tr${r.missed ? ' class="missed-row"' : ""}><td class="nw">${esc(fmtDate(r.d))}<small class="muted tx-sub">${when(r)}</small></td><td>${esc(r.name)}${tags(r)}<small class="muted tx-sub">${esc(r.kind === "trial" ? "trial ends" : FREQ_NAME[r.freq] || r.freq || "")}${r.kind === "bill" ? " · bill" : ""}</small></td>${cell(r.amount ? money(r.amount) + (r.was ? `<small class="muted tx-sub">was ${money(r.was)}</small>` : "") : "—")}<td>${subFixSelect(r, actions)}</td></tr>`,
+        `<tr${r.missed ? ' class="missed-row"' : ""}><td class="nw">${esc(fmtDate(r.d))}<small class="muted tx-sub">${when(r)}</small></td><td>${subLabel(r)}${tags(r)}<small class="muted tx-sub">${esc(r.kind === "trial" ? "trial ends" : FREQ_NAME[r.freq] || r.freq || "")}${r.kind === "bill" ? " · bill" : ""}${r.kindFixed || r.fixed || r.label ? " · set by you" : ""}</small></td>${cell(r.amount ? money(r.amount) + (r.was ? `<small class="muted tx-sub">was ${money(r.was)}</small>` : "") : "—")}<td>${subFixSelect(r, actions)}</td></tr>`,
     )
     .join("");
   const yearly = list.filter((r) => !r.missed && (r.freq === "annual" || r.freq === "quarterly"));
@@ -587,12 +642,12 @@ function drawRenewals(el, snap, actions) {
     ${list.length ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>When</th><th>Name</th><th>Amount</th><th></th></tr>${rows}</table></div>` : '<p class="muted">Nothing expected in the next 60 days.</p>'}
     ${
       snap.hiddenSubs?.length && actions.setSub
-        ? `<details class="fin-sub"><summary>Marked not a subscription (${snap.hiddenSubs.length})</summary>${snap.hiddenSubs.map((h) => `<div class="btn-row">${esc(h.name)} <button type="button" class="btn btn-sm" data-unhide="${esc(h.key)}">Bring back</button></div>`).join("")}</details>`
+        ? `<details class="fin-sub"><summary>Marked not recurring (${snap.hiddenSubs.length})</summary>${snap.hiddenSubs.map((h) => `<div class="btn-row">${esc(h.name)} <button type="button" class="btn btn-sm" data-unhide="${esc(h.key)}">Bring back</button></div>`).join("")}</details>`
         : ""
     }
-    <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Use "Correct…" when one is wrong, ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
+    <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Set each one's type (subscription, bill, auto reload, or not recurring), give it your own name (the billed name stays beside it) and how often it bills with the menus beside it; your choice is kept. Use ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
   wireSubFix(el, actions);
-  el.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.unhide, null))));
+  el.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.unhide, { off: 0 }))));
   const form = el.querySelector("#subForm");
   const add = el.querySelector("#addSub");
   if (add) add.onclick = () => (form.hidden = !form.hidden);

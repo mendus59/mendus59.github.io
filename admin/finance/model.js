@@ -64,6 +64,7 @@ const longMonth = (key) => {
 };
 const shortDate = (d) => `${MON[+d.slice(5, 7) - 1]} ${+d.slice(8, 10)}`;
 const money = (n) => "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const plusDaysTop = (d, n) => new Date(new Date(`${d}T12:00:00`).getTime() + n * 864e5).toISOString().slice(0, 10);
 const daysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 864e5);
 const pretty = (code) => (code ? code.charAt(0) + code.slice(1).toLowerCase().replace(/_/g, " ").replace(/ and /g, " & ") : "Uncategorized");
 const subName = (t) => (t.c2 && t.c1 && t.c2.startsWith(t.c1 + "_") ? pretty(t.c2.slice(t.c1.length + 1)) : "");
@@ -480,11 +481,46 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     groups.get(k).push(t);
   }
   const PERIOD = { weekly: 7, monthly: 30, quarterly: 91, annual: 365 };
+  const RELOAD_WORDS = /reload|re-load|top ?up|topup|auto-?load|autoload|add(ed)? (funds|value|money)|stored value|wallet|orca|clipper|good ?to ?go|e-?z ?pass|ezpass|fastrak|sunpass|peach pass|i-?pass|txtag|toll|transit|starbucks card|prepaid|gift card balance|parking balance/i;
+  function autoReload(k, list, med) {
+    const recent = list.filter((t) => t.d >= addMonths(curKey, -13));
+    const counts = new Map();
+    for (const t of recent) counts.set(t.amt.toFixed(2), (counts.get(t.amt.toFixed(2)) || 0) + 1);
+    const [amtKey, n] = [...counts].sort((a, b) => b[1] - a[1])[0] || [];
+    if (!amtKey || n < 3) return null;
+    const same = recent.filter((t) => t.amt.toFixed(2) === amtKey);
+    const amt = +amtKey;
+    const words = same.some((t) => RELOAD_WORDS.test(`${t.m || ""} ${t.n || ""} ${t.rc?.s || ""} ${(t.items || []).join(" ")}`));
+    const gaps = same.slice(1).map((t, i) => daysBetween(same[i].d, t.d));
+    const g = med(gaps);
+    const mean = gaps.reduce((x, y) => x + y, 0) / gaps.length;
+    const spread = Math.sqrt(gaps.reduce((x, y) => x + (y - mean) ** 2, 0) / gaps.length) / (mean || 1);
+    // Uneven timing: gaps that wander by more than about 30%, or no regular rhythm at all.
+    const steady = [7, 30, 91, 365].some((p) => Math.abs(g - p) <= p * 0.15) && spread < 0.25;
+    const round = amt >= 10 && Math.abs(amt / 5 - Math.round(amt / 5)) < 0.001;
+    if (!(words || (round && !steady && spread > 0.3 && same.length >= 4))) return null;
+    if (steady && !words) return null;
+    if (same.some((t) => t.rc?.sub)) return null;
+    const last = same.at(-1);
+    if (daysBetween(last.d, today) > Math.max(120, mean * 3)) return null; // stopped
+    return {
+      name: last.m || last.n, amount: r2(amt), kind: "reload", freq: "irregular", every: Math.round(mean), next: plusDaysTop(last.d, Math.round(mean)), cat: pretty(last.c1),
+      whose: role(last.a) === "joint" ? "joint" : "personal", key: `reload:${k}`, a: last.a, src: last.src || last.id,
+      hist: same.map((t) => ({ d: t.d, amt: r2(t.amt), id: t.src || t.id })), ...(last.svc ? { via: last.svc } : {}),
+    };
+  }
   for (const [k, list] of groups) {
     list.sort((a, b) => a.d.localeCompare(b.d));
     const rsub = list.some((t) => t.rc?.sub);
     const rfq = list.findLast((t) => t.rc?.fq)?.rc.fq;
     const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    // Auto reloads: the same fixed amount charged again whenever a balance runs low (transit cards, tolls, app
+    // wallets), so at uneven times. Listed as their own type, not as subscriptions.
+    const reload = autoReload(k, list, med);
+    if (reload) {
+      recurring.push(reload);
+      continue;
+    }
     let freq = null;
     if (list.length >= 2) {
       const gaps = list.slice(1).map((t, i) => daysBetween(list[i].d, t.d));
@@ -625,7 +661,8 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       hiddenSubs.push({ key: r.key, name: r.name });
       recurring.splice(i, 1);
     } else if (STEP[fix.freq] && fix.freq !== r.freq) Object.assign(r, { freq: fix.freq, next: roll(stepFrom(r.hist.at(-1).d, fix.freq), fix.freq), fixed: 1 });
-    if (fix.kind && recurring[i] === r) r.kind = fix.kind;
+    if (fix.kind && recurring[i] === r) Object.assign(r, { kind: fix.kind, kindFixed: 1 });
+    if (fix.label && recurring[i] === r) r.label = fix.label;
   }
   // Renewal, trial-ending and price-change emails: the date and amount they name.
   const notes = (raw.notices?.notices || []).filter((n) => n.d >= plusDays(today, -400)).sort((a, b) => a.d.localeCompare(b.d));
@@ -642,16 +679,22 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     if (n.on && n.on >= plusDays(today, -3) && n.on <= plusDays(today, 120)) loose.push(n);
   }
   // A renewal that should have shown up by now but hasn't.
-  for (const r of recurring) r.missed = r.freq !== "weekly" && daysBetween(r.next, today) > GRACE[r.freq] ? 1 : 0;
+  for (const r of recurring) r.missed = r.kind !== "reload" && GRACE[r.freq] && r.freq !== "weekly" && daysBetween(r.next, today) > GRACE[r.freq] ? 1 : 0;
   // Upcoming renewals (60 days), missed ones, and notices about services not found yet.
   const horizon = plusDays(today, 60);
   const lastByName = new Map();
   for (const n of loose) lastByName.set(squashName(n.m), n);
   const renewals = [
     ...recurring
-      .filter((r) => r.freq !== "weekly" && (r.missed || (r.next >= plusDays(today, -3) && r.next <= horizon)))
-      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
-    ...[...lastByName.values()].map((n) => ({ name: n.m, d: n.on, amount: n.amt || 0, freq: n.fq || "", kind: n.kind === "trial" ? "trial" : "subscription", key: `notice:${n.g}`, via: n.via, notice: { kind: n.kind, d: n.d, g: n.g, on: n.on, s: n.s }, onlyNotice: 1 })),
+      .filter((r) => r.kind !== "reload" && STEP[r.freq] && r.freq !== "weekly" && (r.missed || (r.next >= plusDays(today, -3) && r.next <= horizon)))
+      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, kindFixed: r.kindFixed, fixed: r.fixed, manualId: r.manualId, label: r.label, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
+    ...[...lastByName.entries()]
+      .map(([k, n]) => ({ n, key: `notice:${k}`, fix: subFix[`notice:${k}`] || {} }))
+      .filter(({ n, key, fix }) => {
+        if (fix.off) hiddenSubs.push({ key, name: n.m });
+        return !fix.off;
+      })
+      .map(({ n, key, fix }) => ({ name: n.m, d: n.on, amount: n.amt || 0, freq: fix.freq || n.fq || "", kind: fix.kind || (n.kind === "trial" ? "trial" : "subscription"), ...(fix.label ? { label: fix.label } : {}), kindFixed: fix.kind ? 1 : 0, fixed: fix.freq ? 1 : 0, key, via: n.via, notice: { kind: n.kind, d: n.d, g: n.g, on: n.on, s: n.s }, onlyNotice: 1 })),
   ].sort((a, b) => b.missed - a.missed || a.d.localeCompare(b.d));
   // Alerts: yearly, quarterly and trial renewals within a week, and yearly or quarterly ones that didn't come.
   const soon = renewals.filter((x) => !x.missed && x.d >= today && x.d <= plusDays(today, 7) && (x.freq === "annual" || x.freq === "quarterly" || x.kind === "trial" || x.notice?.kind === "price"));
@@ -660,14 +703,14 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     alerts.push({
       level: "info",
       title: `Renewing within a week:`,
-      text: soon.slice(0, 5).map((x) => `${x.name} ${x.kind === "trial" ? "trial ends" : "renews"} ${fmtD(x.d)}${x.amount ? ` (${money(x.amount)}${x.was ? `, up from ${money(x.was)}` : ""})` : ""}`).join("; ") + (soon.length > 5 ? `; ${soon.length - 5} more under Spending → Upcoming renewals` : "") + ".",
+      text: soon.slice(0, 5).map((x) => `${x.label || x.name} ${x.kind === "trial" ? "trial ends" : "renews"} ${fmtD(x.d)}${x.amount ? ` (${money(x.amount)}${x.was ? `, up from ${money(x.was)}` : ""})` : ""}`).join("; ") + (soon.length > 5 ? `; ${soon.length - 5} more under Spending → Upcoming renewals` : "") + ".",
     });
   const gone = renewals.filter((x) => x.missed && (x.freq === "annual" || x.freq === "quarterly"));
   if (gone.length)
     alerts.push({
       level: "warn",
       title: `Expected renewal${gone.length > 1 ? "s" : ""} didn't show up:`,
-      text: gone.slice(0, 5).map((x) => `${x.name} (due ${fmtD(x.d)}, ${money(x.amount)})`).join("; ") + ". Canceled, moved to another card, or still to come? Mark it under Spending → Upcoming renewals.",
+      text: gone.slice(0, 5).map((x) => `${x.label || x.name} (due ${fmtD(x.d)}, ${money(x.amount)})`).join("; ") + ". Canceled, moved to another card, or still to come? Mark it under Spending → Upcoming renewals.",
     });
 
   // ---- Accounts tab ----

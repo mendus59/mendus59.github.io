@@ -3,7 +3,7 @@
 // for what-if inputs, kept in this browser.
 
 import { WRITE_OFFS, PER_YEAR, addMonthsDay } from "./insights.js";
-import { subTags, subFixSelect, wireSubFix } from "./widgets.js";
+import { subTags, subFixSelect, wireSubFix, subLabel } from "./widgets.js";
 import { appendTaxPanels, formsFor, from1098 } from "./taxes.js";
 
 const money = (n) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -573,6 +573,7 @@ export function appendSubAudit(root, snap, actions) {
     <div class="fin-tiles">
       ${tile(money0(au.subsYearly), `a year on ${subs.length} subscription${subs.length === 1 ? "" : "s"} (${money0(au.subsYearly / 12)} a month)`)}
       ${tile(money0(au.billsYearly), "a year on bills")}
+      ${au.reloadsYearly ? tile(money0(au.reloadsYearly), `a year on ${au.items.filter((i) => i.kind === "reload").length} auto reload${au.items.filter((i) => i.kind === "reload").length === 1 ? "" : "s"}`) : ""}
       ${tile(String(flagged.length), "worth a look")}
     </div>
     ${
@@ -580,15 +581,15 @@ export function appendSubAudit(root, snap, actions) {
         ? flagged
             .map(
               (i) =>
-                `<div class="fin-alert warn odd-row"><div><b>${esc(i.name)}</b>${subTags(i)} <span class="muted">${money(i.amount)} ${esc(i.freq)} · ${money0(i.yearly)} a year</span><br>${esc(flags(i).join("; ").replace(/^./, (c) => c.toUpperCase()).replace(/([^?])$/, "$1."))}</div>${
+                `<div class="fin-alert warn odd-row"><div>${subLabel(i, true)}${subTags(i)} <span class="muted">${money(i.amount)} ${esc(i.freq)} · ${money0(i.yearly)} a year</span><br>${esc(flags(i).join("; ").replace(/^./, (c) => c.toUpperCase()).replace(/([^?])$/, "$1."))}${subFixSelect(i, actions)}</div>${
                   i.kind === "subscription" && !i.kept && days(i.since, today) >= 180 && actions.keep ? `<button class="btn btn-sm" type="button" data-keep="${esc(i.key)}">Keep</button>` : ""
                 }</div>`,
             )
             .join("")
         : `<p class="muted fin-sub">Nothing stands out.</p>`
     }
-    <details><summary>Every bill and subscription (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th><th></th></tr>${au.items
-      .map((i) => `<tr><td>${esc(i.name)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}${i.likely ? " · likely yearly" : ""}${i.manual ? " · added by you" : ""}</small></td><td>${money(i.amount)} ${esc(i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${esc(fmtDay(i.next))}</td><td>${subFixSelect(i, actions)}</td></tr>`)
+    <details><summary>Every bill, subscription and auto reload (${au.items.length})</summary><div class="fin-scroll"><table class="viz-tbl"><tr><th>Name</th><th>Charge</th><th>Per year</th><th>Since</th><th>Next</th><th></th></tr>${au.items
+      .map((i) => `<tr><td>${subLabel(i)}${subTags(i)}<small class="muted tx-sub">${esc(i.kind)} · ${esc(i.whose)}${i.rsub ? " · email says subscription" : ""}${i.likely ? " · likely yearly" : ""}${i.manual ? " · added by you" : ""}${i.kindFixed || i.fixed || i.label ? " · set by you" : ""}</small></td><td>${money(i.amount)} ${esc(i.kind === "reload" ? `about every ${i.every || "?"} days` : i.freq)}</td><td>${money0(i.yearly)}</td><td>${esc(fmtMonth(i.since))}</td><td>${i.kind === "reload" ? `~${esc(fmtDay(i.next))}` : esc(fmtDay(i.next))}</td><td>${subFixSelect(i, actions)}</td></tr>`)
       .join("")}</table></div></details>
     <p class="fin-note">Plaid can't see whether you use a service, so long-running subscriptions are listed for a check; "Keep" hides that note. Price changes compare the latest charge with the one before it changed. Payments through PayPal, Apple and the like are named from their email receipts (✉ opens the latest), and a receipt that reads like a subscription counts even before the charge has repeated three times.</p>
   </div>`;
