@@ -232,12 +232,9 @@ input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
 .brief-more summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; margin-bottom: 8px; }
 .brief-msg { font-size: 0.85rem; margin-bottom: 6px !important; }
 
-/* ---------- Full-width admin layout ----------
-   Every admin page uses the whole window (.wrap is fluid with clamp() side padding). Each page keeps its own
-   panel order and inner layouts (side-by-side pairs, tiles); panels just get wider. Prose keeps a comfortable
-   line length. These rules sit here (loaded by every admin page) and use `main.x` selectors so they win over
-   each page's own stylesheet. */
-main.fin, main.ap, main.gm { max-width: none; }
+/* ---------- Wide screens ----------
+   Finance, Application Metrics and Gmail keep their own 1120px column (Patrick prefers it). The main admin page
+   (dashboard, projects) uses the full width; prose keeps a comfortable line length. */
 .admin-header .tagline, .panel p, .note, .muted.note { max-width: 80ch; }
 
 @media (min-width: 1200px) {
