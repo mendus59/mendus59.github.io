@@ -103,9 +103,16 @@ async function runAndWait(task, progress) {
     const st = await readJsonDoc("gmail_status");
     const begun = st && new Date(st.startedAt).getTime() > started - 30000;
     if (begun && st.state !== "running") return st;
-    if (begun) progress("Reading receipts…");
+    // Linking is done once the key is saved; reading carries on in the background.
+    if (begun && task === "link" && st.linked) return { ...st, state: "ok", background: true };
+    if (begun)
+      progress(
+        st.progress
+          ? `Reading receipt emails: ${st.progress.done.toLocaleString()} of ${st.progress.of.toLocaleString()} this run, ${st.progress.count.toLocaleString()} receipts saved so far. Progress is saved as it goes, so you can leave this page.`
+          : "Filing receipts and finding emails to read…",
+      );
   }
-  throw new Error("This is taking longer than usual. Check the Gmail receipts run under the repo's Actions tab.");
+  return { state: "ok", background: true };
 }
 
 // ---------- connect bar ----------
@@ -460,7 +467,8 @@ async function runReceipts(task) {
     state.receipts = await readJsonDoc("fin_receipts");
     state.rcYears = {};
     drawReceipts();
-    if (st.state === "ok") setMsg("rcMsg", task === "link" ? `Gmail linked. Saved ${plural(st.added || 0, "receipt")}.` : `Saved ${plural(st.added || 0, "new receipt")}.${st.backlog ? ` ${plural(st.backlog, "older email")} left; press Scan now again or let the daily run continue.` : ""}`);
+    if (st.background) setMsg("rcMsg", task === "link" ? "Gmail linked. Receipts are being read in the background; check back here in a few minutes." : "Still reading in the background. Progress is saved as it goes; check back in a few minutes.");
+    else if (st.state === "ok") setMsg("rcMsg", task === "link" ? `Gmail linked. Saved ${plural(st.added || 0, "receipt")}.` : `Saved ${plural(st.added || 0, "new receipt")}.${st.backlog ? ` ${plural(st.backlog, "older email")} left; press Scan now again or let the daily run continue.` : ""}`);
     else setMsg("rcMsg", st.message || "The scan failed. See the Actions tab.", true);
   } catch (err) {
     setMsg("rcMsg", err.message || String(err), true);

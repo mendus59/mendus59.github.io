@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: gmail-sync
-  cancel-in-progress: false
+  cancel-in-progress: true # progress is saved as it goes, so a newer run (like a re-link) can take over
 
 jobs:
   run:
