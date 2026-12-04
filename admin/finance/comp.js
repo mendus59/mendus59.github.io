@@ -345,10 +345,15 @@ function draw(root, tip) {
       )}
       ${ev(
         "Long-term incentive (stock)",
-        "Award value on the grant date. What it's worth when it vests depends on the stock (see LTI vesting below).",
-        ["Year", "LTI award", "% of base", "Target", "Special", "vs last year", "Real change"],
+        "Award value on the grant date, then what it was really worth: vested shares at the close on their vest day (treated as sold), unvested shares at today's price.",
+        ["Year", "LTI award", "% of base", "Target", "Special", "vs last year", "Real change", "Worth (vested + now)", "Stock gain / loss"],
         rows
-          .map((x) => `<tr><td>${fyLabel(x.fy)}</td><td>${money0(x.lti)}</td><td>${pctPlain(x.ltiPct)}</td><td>${x.r.ltiTargetPct ? `${x.r.ltiTargetPct}%` : "—"}</td><td>${x.special ? money0(x.special) : "—"}</td>${chg(x.vs?.ltiAll)}${real(x.vs?.ltiAll)}</tr>`)
+          .map((x) => {
+            const gs = schedules.filter((s) => s.fy === x.fy);
+            const worth = gs.length && gs.every((s) => s.total !== null && s.grantPrice) ? gs.reduce((a, s) => a + s.total, 0) : null;
+            const g = worth !== null ? worth - x.ltiAll : null;
+            return `<tr><td>${fyLabel(x.fy)}</td><td>${money0(x.lti)}</td><td>${pctPlain(x.ltiPct)}</td><td>${x.r.ltiTargetPct ? `${x.r.ltiTargetPct}%` : "—"}</td><td>${x.special ? money0(x.special) : "—"}</td>${chg(x.vs?.ltiAll)}${real(x.vs?.ltiAll)}<td>${worth !== null ? money0(worth) : "—"}</td><td class="${g !== null ? cls(g) : ""}">${g !== null ? `${g >= 0 ? "+" : "−"}${money0(Math.abs(g))} (${pct(g / x.ltiAll)})` : "—"}</td></tr>`;
+          })
           .join(""),
       )}
       ${ev(
@@ -414,7 +419,7 @@ function draw(root, tip) {
     <h2 class="fin-h">LTI vesting &amp; stock</h2>
     <div class="btn-row cr-stocks">
       ${stocks.length ? `<label class="viz-inline">Stock <select id="crSym">${stocks.map((s) => `<option${s === defSym ? " selected" : ""}>${esc(s)}</option>`).join("")}</select></label>` : ""}
-      <form id="crAddSym" class="viz-inline"><input id="crNewSym" maxlength="10" placeholder="Track a ticker (e.g. AAPL)" aria-label="Ticker to track" autocapitalize="characters"><button class="btn btn-sm" type="submit">Track</button></form>
+      <form id="crAddSym" class="viz-inline"><input id="crNewSym" maxlength="10" placeholder="Your LTI stock ticker (e.g. DIS)" aria-label="Stock ticker for your LTI" autocapitalize="characters"><button class="btn btn-sm" type="submit">Track</button></form>
       ${defSym && (comp.stocks || []).includes(defSym) ? `<button class="btn btn-sm" type="button" id="crUntrack">Stop tracking ${esc(defSym)}</button>` : ""}
       <button class="btn btn-sm" type="button" id="crRefresh">Update prices &amp; CPI now</button>
     </div>
@@ -423,18 +428,37 @@ function draw(root, tip) {
     ${st ? legend([["s1", `${defSym} close`], ["s3", "Grant"], ["s2", "Vest"]]) : ""}
     ${
       schedules.length
-        ? `<h3>Grants</h3><div class="fin-scroll"><table class="viz-tbl cr-tbl"><tr><th>Grant</th><th>Award value</th><th>Grant price</th><th>Shares</th><th>Vested</th><th>Vested value</th><th>Unvested value now</th><th>Total vs award</th></tr>
-        ${schedules
-          .map((s) => {
-            const vested = s.tranches.filter((t) => t.past);
-            const vShares = vested.reduce((a, t) => a + (t.shares || 0), 0);
-            const vVal = vested.reduce((a, t) => a + t.value, 0);
-            const now = market?.stocks?.[s.sym]?.price;
-            const unv = s.shares !== null && now ? (s.shares - vShares) * now : null;
-            const tot = unv !== null ? vVal + unv : null;
-            return `<tr><td>${esc(s.label)}<small class="tx-sub muted">${esc(s.sym || "no ticker")} · ${fmtDay(s.day)} · ${s.years}y, ${s.per}×/yr</small></td><td>${money0(s.value)}</td><td>${s.grantPrice ? money2(s.grantPrice) : "—"}</td><td>${s.shares !== null ? s.shares.toFixed(1) : "—"}</td><td>${vested.length}/${s.tranches.length}</td><td>${money0(vVal)}</td><td>${unv !== null ? money0(unv) : "—"}</td><td class="${tot !== null ? cls(tot / s.value - 1) : ""}">${tot !== null ? pct(tot / s.value - 1) : "—"}</td></tr>`;
-          })
-          .join("")}</table></div>`
+        ? (() => {
+            const all = schedules.filter((s) => s.grantPrice);
+            const sv = all.reduce((a, s) => a + s.sold.value, 0),
+              sa = all.reduce((a, s) => a + s.sold.award, 0);
+            const uv = all.reduce((a, s) => a + (s.unvested.value || 0), 0),
+              ua = all.reduce((a, s) => a + (s.unvested.value !== null ? s.unvested.award : 0), 0);
+            const gl = (g, base) => (g === null || g === undefined ? "—" : `<span class="${cls(g)}">${g >= 0 ? "+" : "−"}${money0(Math.abs(g))}${base ? ` (${pct(g / base)})` : ""}</span>`);
+            const vests = schedules
+              .flatMap((s) => s.tranches.filter((t) => t.past).map((t) => ({ ...t, label: s.label, sym: s.sym })))
+              .sort((a, b) => b.day.localeCompare(a.day));
+            return `<div class="fin-tiles cr-tiles">
+              ${tile(money0(sv), `Received from vested LTI (sold at vest) vs ${money0(sa)} awarded: ${gl(sv - sa, sa)}`, sa ? cls(sv - sa) : "")}
+              ${tile(money0(uv), `Unvested, at today's price, vs ${money0(ua)} awarded: ${gl(uv - ua, ua)}`, ua ? cls(uv - ua) : "")}
+            </div>
+            <h3>Grants</h3>
+            <p class="muted fin-sub">Each vest counts as sold that day at the closing price, so its gain or loss is locked in and later moves don't count. What's still unvested is marked at today's price.</p>
+            <div class="fin-scroll"><table class="viz-tbl cr-tbl"><tr><th>Grant</th><th>Award value</th><th>Grant price</th><th>Vested</th><th>Received at vest</th><th>Gain / loss (vested)</th><th>Unvested now</th><th>Gain / loss (unvested)</th><th>Total vs award</th></tr>
+            ${schedules
+              .map((s) => {
+                const ok = !!s.grantPrice;
+                return `<tr><td>${esc(s.label)}<small class="tx-sub muted">${esc(s.sym || "no ticker")} · granted ${fmtDay(s.day)} · ${s.years}y, ${s.per}×/yr${s.shares !== null ? ` · ${s.shares.toFixed(1)} sh` : ""}</small></td><td>${money0(s.value)}</td><td>${ok ? money2(s.grantPrice) : `<span class="amb">${s.sym ? "no price yet" : "add a ticker"}</span>`}</td><td>${s.sold.count}/${s.tranches.length}</td><td>${ok && s.sold.count ? money0(s.sold.value) : "—"}</td><td>${ok && s.sold.count ? gl(s.sold.gain, s.sold.award) : "—"}</td><td>${ok && s.unvested.count && s.unvested.value !== null ? money0(s.unvested.value) : "—"}</td><td>${ok && s.unvested.count ? gl(s.unvested.gain, s.unvested.award) : "—"}</td><td>${s.total !== null && ok ? gl(s.total - s.value, s.value) : "—"}</td></tr>`;
+              })
+              .join("")}</table></div>
+            ${
+              vests.length
+                ? `<details class="cr-vests"><summary>Every vest so far (${vests.length})</summary><div class="fin-scroll"><table class="viz-tbl cr-tbl"><tr><th>Vest day</th><th>Grant</th><th>Shares</th><th>Close that day</th><th>Received</th><th>Award slice</th><th>Gain / loss</th></tr>${vests
+                    .map((t) => `<tr><td>${fmtDay(t.day)}</td><td>${esc(t.label)}</td><td>${t.shares !== null ? t.shares.toFixed(2) : "—"}</td><td>${t.price ? money2(t.price) : "—"}</td><td>${t.est ? "—" : money0(t.value)}</td><td>${money0(t.award)}</td><td>${t.est ? "—" : gl(t.gain, t.award)}</td></tr>`)
+                    .join("")}</table></div></details>`
+                : ""
+            }`;
+          })()
         : ""
     }
     ${
@@ -605,8 +629,10 @@ function draw(root, tip) {
       try {
         await save(next);
         state.pending.splice(i, 1);
-        state.msg = rec.sym && !market?.stocks?.[rec.sym] ? `Saved. Press “Update prices & CPI now” to load ${rec.sym} prices.` : "Saved.";
+        const needPrices = rec.sym && !market?.stocks?.[rec.sym];
+        state.msg = needPrices ? `Saved. Loading ${rec.sym} prices…` : "Saved.";
         redraw();
+        if (needPrices) runRefresh(root, redraw);
       } catch (err) {
         setMsg(err?.message || String(err));
         form.querySelector("button[type=submit]").disabled = false;

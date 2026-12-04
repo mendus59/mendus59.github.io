@@ -221,3 +221,4 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #comp .cr-stocks input { width: 14rem; max-width: 100%; }
 #comp .cr-form .set-grid label { min-width: 0; }
 #comp #crBars, #comp #crSalChart, #comp #crStock, #comp #crVestBars { margin-top: 10px; }
+#comp #crNewSym { min-width: min(15rem, 60vw); }
