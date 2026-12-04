@@ -8,7 +8,7 @@ import * as owner from "../owner.js";
 import { readJsonDoc, startWorkflow } from "./sync.js";
 import { readFile } from "./taxforms.js";
 import { parseStatement } from "./comp-read.js";
-import { analyze, verdict, grantsOf, vestSchedule, project, vestByYear, priceOn, avgInflation, cpiYoY, salaryBeforeOf, r2 } from "./comp-calc.js";
+import { analyze, verdict, grantsOf, vestSchedule, project, vestByYear, priceOn, avgInflation, cpiYoY, salaryBeforeOf, r2, keepUpSeries, pastVsInflation } from "./comp-calc.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const money0 = (n) => (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n)).toLocaleString("en-US");
@@ -137,7 +137,9 @@ function timeLines(el, series, tip, { fmt = short, marks = [], H = 230 } = {}) {
   }
   for (const m of marks) g += `<g class="viz-hit" ${tip(m.value || "", m.label)}><line class="viz-mark ${m.cls || ""}" x1="${x(m.t)}" x2="${x(m.t)}" y1="${padT}" y2="${H - padB}"/><rect x="${x(m.t) - 4}" y="${padT}" width="8" height="${H - padT - padB}" fill="transparent"/></g>`;
   for (const s of series) {
-    const d = s.pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    // A step line holds each value until the next point (a salary stays put between raises).
+    const line = s.step ? s.pts.flatMap((p, i) => (i ? [[p[0], s.pts[i - 1][1]], p] : [p])).concat(s.until && s.until > s.pts.at(-1)[0] ? [[s.until, s.pts.at(-1)[1]]] : []) : s.pts;
+    const d = line.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
     g += `<path class="viz-line ${s.cls}${s.dash ? " viz-dash" : ""}" d="${d}"/>`;
     if (s.dots) for (const p of s.pts) g += `<g class="viz-hit" ${tip(fmt === short ? money0(p[1]) : fmt(p[1]), `${p[2] || new Date(p[0]).toISOString().slice(0, 10)} · ${s.name}`)}><circle class="viz-dot ${s.cls}" cx="${x(p[0])}" cy="${y(p[1])}" r="3.5"/></g>`;
   }
@@ -276,6 +278,7 @@ function draw(root, tip) {
     ltiPct: S.ltiPct !== undefined && S.ltiPct !== "" ? +S.ltiPct / 100 : undefined,
     inflation: S.inflation !== undefined && S.inflation !== "" ? +S.inflation / 100 : (avgInflation(cpi, 5) ?? 0.03),
   });
+  const past = pastVsInflation(rows, cpi, day);
   const lastGrant = schedules.at(-1);
   const projSchedules = (proj.rows || []).map((p) => {
     const g = { id: `p${p.fy}`, fy: p.fy, label: `${fyLabel(p.fy)} (projected)`, value: p.lti, sym: defaults.sym, years: lastGrant?.years || defaults.vestYears, per: lastGrant?.per || defaults.vestPer, day: lastGrant ? `${+lastGrant.day.slice(0, 4) + (p.fy - lastGrant.fy)}${lastGrant.day.slice(4)}` : `${p.fy}-12-15` };
@@ -363,20 +366,41 @@ function draw(root, tip) {
   const projection = last
     ? `<div class="panel" id="crProj">
       <h2 class="fin-h">Projection</h2>
-      <p class="muted fin-sub">Raises compound on base salary; bonus and LTI are each year's share of the salary they're paid on. Leave a box blank to use your history.</p>
+      <h3 class="fin-h">So far: your raises vs real inflation</h3>
+      ${
+        past.summary
+          ? `<p class="fin-sub">From ${fyLabel(past.summary.from)} to ${fyLabel(past.summary.to)} your base salary grew <b>${pct(past.summary.pay)}</b> (${pctPlain(past.summary.payYr)} a year) while prices rose <b>${pct(past.summary.prices)}</b> (${pctPlain(past.summary.pricesYr)} a year). ${past.summary.beat} raise${past.summary.beat === 1 ? "" : "s"} beat that year's inflation and ${past.summary.lagged} lagged behind it.</p>`
+          : `<p class="muted fin-sub">${cpi ? "Add at least two years to compare raises with actual inflation." : "Waiting for CPI data; press “Update prices & CPI now” below."}</p>`
+      }
+      <div class="fin-scroll"><table class="viz-tbl cr-tbl"><tr><th>Year</th><th>Base salary</th><th>Raise</th><th>Actual inflation</th><th>Raise minus inflation</th><th>Salary that just kept up</th><th>Ahead / behind</th><th></th></tr>
+      ${past.rows
+        .map((r, i) => {
+          const status = r.gapPct === null ? "" : r.gapPct >= 0.005 ? ["Outpaced", "pos"] : r.gapPct > -0.005 ? ["Kept up", "amb"] : ["Lagged", "neg"];
+          return `<tr><td>${fyLabel(r.fy)}<small class="tx-sub muted">${fmtDay(r.day)}</small></td><td>${money0(r.salary)}</td><td>${pct(r.raise)}</td><td>${pctPlain(r.infl)}</td><td class="${r.gapPct === null ? "" : cls(r.gapPct)}">${r.gapPct === null ? "—" : `${r.gapPct >= 0 ? "+" : "−"}${Math.abs(r.gapPct * 100).toFixed(1)} pts`}</td><td>${i && r.keepUp ? money0(r.keepUp) : i ? "—" : "Starting point"}</td><td class="${i && r.ahead !== null ? cls(r.ahead) : ""}">${i && r.ahead !== null ? `${pct(r.ahead)} (${r.salary >= r.keepUp ? "+" : "−"}${money0(Math.abs(r.salary - r.keepUp))})` : "—"}</td><td class="${status[1] || ""}">${status[0] || ""}</td></tr>`;
+        })
+        .join("")}
+      ${
+        past.now
+          ? `<tr class="tot"><td>Today<small class="tx-sub muted">CPI through ${esc(past.now.cpiMonth)}</small></td><td>${money0(past.now.salary)}</td><td>—</td><td>${pctPlain(past.now.since)} since last raise</td><td></td><td>${past.now.keepUp ? money0(past.now.keepUp) : "—"}</td><td class="${past.now.ahead !== null ? cls(past.now.ahead) : ""}">${past.now.ahead !== null ? `${pct(past.now.ahead)} (${past.now.salary >= past.now.keepUp ? "+" : "−"}${money0(Math.abs(past.now.salary - past.now.keepUp))})` : "—"}</td><td></td></tr>`
+          : ""
+      }</table></div>
+      <p class="fin-note">On the chart below, salary steps up on each raise's effective day and stays flat in between, while the gray line is your first salary grown by actual CPI each month: wherever gray is above blue, prices had overtaken your pay. Inflation is the actual CPI-U change between your raises (the 12 months before your first one). “Salary that just kept up” is your first salary grown by real prices since then.</p>
+      <h3 class="fin-h">Ahead</h3>
+      <p class="muted fin-sub">Raises compound on base salary; bonus and LTI are each year's share of the salary they're paid on. The inflation-only line continues from where real prices have taken it. Leave a box blank to use your history.</p>
       <div class="set-grid cr-assume">
         ${inp("raise", "Yearly raise %", (proj.raise * 100).toFixed(1), "Blank: your average raise, not counting promotions")}
         ${inp("bonusPct", "Bonus, % of base", (proj.bonusPct * 100).toFixed(1), "Blank: your average")}
         ${inp("ltiPct", "LTI, % of base", (proj.ltiPct * 100).toFixed(1), "Blank: your average (no specials)")}
-        ${inp("inflation", "Inflation %", (proj.infl * 100).toFixed(1), "Blank: 5-year CPI average")}
+        ${inp("inflation", "Inflation %", (proj.infl * 100).toFixed(1), `Blank: real CPI average, last 5 years${avgInflation(cpi, 5) !== null ? ` (${pctPlain(avgInflation(cpi, 5))})` : ""}`)}
         ${inp("growth", "Stock growth % a year", "0", "For unvested shares; 0 = today's price")}
         ${inp("years", "Years ahead", "5", "", "1")}
       </div>
       <div id="crSalChart"></div>
       ${legend([
         ["s1", "Base salary"],
-        ["s1", "Projected", true],
-        ["s5", "Keeps up with inflation", true],
+        ["s1", "Projected salary", true],
+        ["s5", "Keeps up with actual inflation (CPI)"],
+        ["s5", "Keeps up with assumed inflation", true],
       ])}
       <div class="fin-scroll"><table class="viz-tbl cr-tbl"><tr><th>Year</th><th>Base salary</th><th>Bonus</th><th>LTI award</th><th>Total direct</th><th>Salary in today's dollars</th><th>vs inflation-only salary</th></tr>
       ${pr.map((p) => `<tr><td>${fyLabel(p.fy)}</td><td>${money0(p.after)}</td><td>${money0(p.bonus)}</td><td>${money0(p.lti)}</td><td>${money0(p.direct)}</td><td>${money0(p.real)}</td><td class="${cls(p.after - p.keepUp)}">${p.after >= p.keepUp ? "+" : "−"}${money0(Math.abs(p.after - p.keepUp))}</td></tr>`).join("")}</table></div>
@@ -489,23 +513,22 @@ function draw(root, tip) {
     );
   }
   if (last) {
-    const pt = (fy) => Date.UTC(fy, 11, 31);
-    const keepFrom = rows[0];
-    timeLines(
-      root.querySelector("#crSalChart"),
-      [
-        { name: "Base salary", cls: "s1", pts: rows.map((x) => [pt(x.fy), x.after, fyLabel(x.fy)]), dots: true },
-        { name: "Projected salary", cls: "s1", dash: true, dots: true, pts: [[pt(last.fy), last.after, fyLabel(last.fy)], ...pr.map((p) => [pt(p.fy), p.after, fyLabel(p.fy)])] },
-        {
-          name: "Keeps up with inflation",
-          cls: "s5",
-          dash: true,
-          dots: true,
-          pts: [...rows.filter((x) => x.keepUp).map((x) => [pt(x.fy), x.keepUp, fyLabel(x.fy)]), ...pr.map((p) => [pt(p.fy), (last.keepUp || keepFrom.after) * (p.keepUp / last.after), fyLabel(p.fy)])],
-        },
-      ],
-      tip,
-    );
+    // Salaries sit on their effective days; the CPI line is monthly real prices, then the assumed rate.
+    const at = (x) => ms(x.day);
+    const nextDay = (k) => ms(`${+last.day.slice(0, 4) + k}${last.day.slice(4)}`);
+    const cpiLine = keepUpSeries(cpi, rows[0]).map(([d, v]) => [ms(d), v, `${d.slice(0, 7)} CPI`]);
+    const lastCpi = cpiLine.at(-1);
+    const series = [
+      { name: "Base salary", cls: "s1", pts: rows.map((x) => [at(x), x.after, fyLabel(x.fy)]), dots: true, step: true, until: Math.min(ms(day), nextDay(1)) },
+      { name: "Projected salary", cls: "s1", dash: true, dots: true, step: true, pts: [[Math.min(ms(day), nextDay(1)), last.after, "Today"], ...pr.map((p, i) => [nextDay(i + 1), p.after, fyLabel(p.fy)])] },
+    ];
+    if (cpiLine.length > 1) {
+      series.push({ name: "Keeps up with actual inflation", cls: "s5", pts: cpiLine, hover: money0 });
+      // Assumed inflation from the latest CPI month onward.
+      const yrsTo = (t) => (t - lastCpi[0]) / (365.25 * 864e5);
+      series.push({ name: "Keeps up with assumed inflation", cls: "s5", dash: true, dots: true, pts: [[lastCpi[0], lastCpi[1], "Latest CPI"], ...pr.map((p, i) => nextDay(i + 1)).filter((t) => t > lastCpi[0]).map((t, i) => [t, lastCpi[1] * (1 + proj.infl) ** yrsTo(t), fyLabel(last.fy + i + 1)])] });
+    }
+    timeLines(root.querySelector("#crSalChart"), series, tip);
   }
   if (st?.d?.length) {
     const first = schedules.length ? schedules.map((s) => s.day).sort()[0] : null;
