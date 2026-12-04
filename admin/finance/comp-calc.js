@@ -202,8 +202,10 @@ export function project(rows, opts) {
   const ltiPct = opts.ltiPct ?? avg(recent.map((x) => x.ltiPct).filter((v) => v !== null && v > 0)) ?? (last.r.ltiTargetPct || 0) / 100;
   const infl = opts.inflation ?? 0.03;
   const out = [];
+  // The inflation-only salary starts where real CPI left it (first salary grown by actual prices), so the projection
+  // carries forward how far ahead or behind inflation the raises so far have left you.
   let sal = last.after,
-    keep = last.after;
+    keep = opts.keepFrom ?? last.keepUp ?? last.after;
   for (let k = 1; k <= (opts.years || 5); k++) {
     const before = sal;
     sal = sal * (1 + raise);
@@ -228,6 +230,45 @@ export function vestByYear(schedules) {
       by.set(y, e);
     }
   return [...by.values()].sort((a, b) => a.year - b.year);
+}
+
+// The first salary grown month by month with actual CPI, from its effective day to the latest CPI: what it would take
+// just to keep up with prices. [[day, value]].
+export function keepUpSeries(cpi, base) {
+  const a = cpiAt(cpi, base?.day);
+  if (!a) return [];
+  return cpi.m.filter(([k]) => k >= a.k).map(([k, v]) => [`${k}-15`, base.after * (v / a.v)]);
+}
+
+// Every review's raise against the actual inflation of its year, the running gap to the inflation-only salary, and
+// where things stand today (prices since the last raise, with no raise yet).
+export function pastVsInflation(rows, cpi, today) {
+  const out = rows.map((x) => ({
+    fy: x.fy,
+    day: x.day,
+    salary: x.after,
+    raise: x.raisePct,
+    infl: x.infl,
+    gapPct: x.raisePct !== null && x.infl !== null ? x.raisePct - x.infl : null,
+    keepUp: x.keepUp,
+    ahead: x.keepUp ? x.after / x.keepUp - 1 : null,
+  }));
+  const last = rows.at(-1);
+  const base = rows[0];
+  let now = null;
+  if (last && cpiAt(cpi, today) && cpiAt(cpi, today).k !== cpiAt(cpi, last.day)?.k) {
+    const f = inflation(cpi, base.day, today);
+    const keep = f === null ? null : base.after * (1 + f);
+    now = { since: inflation(cpi, last.day, today), cpiMonth: cpiAt(cpi, today).k, salary: last.after, keepUp: keep, ahead: keep ? last.after / keep - 1 : null };
+  }
+  let summary = null;
+  if (rows.length > 1 && base.keepUp !== null && last.keepUp) {
+    const yrs = (Date.parse(last.day) - Date.parse(base.day)) / (365.25 * 864e5);
+    const pay = last.after / base.after,
+      prices = last.keepUp / base.after;
+    summary = { from: base.fy, to: last.fy, pay: pay - 1, prices: prices - 1, payYr: yrs > 0 ? pay ** (1 / yrs) - 1 : null, pricesYr: yrs > 0 ? prices ** (1 / yrs) - 1 : null, beat: out.filter((r) => r.gapPct !== null && r.gapPct >= 0).length, lagged: out.filter((r) => r.gapPct !== null && r.gapPct < 0).length };
+  }
+  return { rows: out, now, summary };
 }
 
 export { avg, sum };
