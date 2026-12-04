@@ -248,7 +248,22 @@ async function sync() {
           due: c.next_payment_due_date,
         });
       for (const m of liabilities.mortgage || [])
-        debts.push({ account: m.account_id, kind: "mortgage", apr: m.interest_rate?.percentage ?? null, minPayment: m.next_monthly_payment, due: m.next_payment_due_date });
+        debts.push({
+          account: m.account_id,
+          kind: "mortgage",
+          apr: m.interest_rate?.percentage ?? null,
+          minPayment: m.next_monthly_payment,
+          due: m.next_payment_due_date,
+          // Loan terms for the Refinance tab (never the address or account number).
+          rateType: m.interest_rate?.type || null,
+          loanType: m.loan_type_description || null,
+          term: m.loan_term || null,
+          maturity: m.maturity_date || null,
+          origDate: m.origination_date || null,
+          origAmount: m.origination_principal_amount ?? null,
+          hasPmi: m.has_pmi ?? null,
+          prepayPenalty: m.has_prepayment_penalty ?? null,
+        });
       for (const s of liabilities.student || [])
         debts.push({ account: s.account_id, kind: "student", apr: s.interest_rate_percentage, minPayment: s.minimum_payment_amount, due: s.next_payment_due_date });
     } catch (e) {
