@@ -476,3 +476,138 @@ export function outlook(rates, today) {
 }
 const monthName = (d) => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
 const fmtCh = (c) => `${c > 0 ? "+" : c < 0 ? "−" : "±"}${Math.abs(c).toFixed(2)} pts`;
+
+// ---------- mortgage insurance: when it can come off ----------
+
+// cur: currentLoan(...). opts: { origValue, origDate ("YYYY-MM"), termYears, growth (% a year), appraisal ($), today }.
+// Conventional PMI (Homeowners Protection Act, Fannie/Freddie rules):
+//   - ask to cancel once the balance is 80% of the original value (on schedule or by paying extra), good payment history;
+//   - it ends on its own at 78% of the original value on the original schedule, and at the loan's midpoint at the latest;
+//   - on today's value with a new appraisal: 75% if the loan is 2 to 5 years old, 80% after 5 years (not before 2 years,
+//     unless the value rose from improvements).
+// FHA MIP (case numbers since June 2013): 11 years if the first loan-to-value was 90% or less, otherwise for life; the way
+// out early is a conventional refinance at 80% or less of today's value. USDA's fee is for life, same way out.
+export function miPlan(cur, o) {
+  const type = (cur.type || "conventional").toLowerCase();
+  const mi = +cur.mi || 0;
+  const day = o.today;
+  const value = cur.homeValue || 0;
+  const g = (+o.growth || 0) / 100;
+  const valueAt = (m) => value * (1 + g) ** (m / 12);
+  const age = o.origDate ? monthsBetween(`${o.origDate.slice(0, 7)}-01`, `${day.slice(0, 7)}-01`) : null;
+  const rows = cur.s.rows;
+  const balAt = (m) => (m <= 0 ? cur.balance : rows[Math.min(m, rows.length) - 1]?.bal ?? 0);
+  const firstMonth = (ok) => {
+    for (let m = 0; m <= rows.length; m++) if (ok(m)) return m;
+    return null;
+  };
+  const out = { type, mi, value, balance: cur.balance, ltv: value ? cur.balance / value : null, age, routes: [], growth: g };
+  if (type === "va") return { ...out, none: "VA loans have no monthly mortgage insurance." };
+  if (!mi) return { ...out, none: "Enter your monthly mortgage insurance (PMI or MIP) in Your current loan to see when it can come off." };
+  if (!value) return { ...out, none: "Add the home's value (or a house in Settings) to compare it with what you owe." };
+  // Interest saved by paying `lump` toward the balance today with the same payment.
+  const interestSaved = (lump) => {
+    const s = schedule({ balance: cur.balance - lump, rate: cur.rate, payment: cur.pi, months: cur.monthsLeft });
+    return Math.max(0, cur.s.totalInt - s.totalInt);
+  };
+  const lumpFor = (target, m = 0) => Math.max(0, balAt(m) - target);
+
+  if (type === "fha" || type === "usda") {
+    const origLtv = o.origValue && cur.origAmount ? cur.origAmount / o.origValue : null;
+    if (type === "fha" && origLtv !== null && origLtv <= 0.9 && age !== null) {
+      const left = Math.max(0, 132 - age);
+      out.routes.push({ key: "fha11", name: "FHA premium ends after 11 years", when: left, cost: 0, saves: mi * left, text: `Your first loan was ${Math.round(origLtv * 100)}% of the purchase value, so the premium stops after 11 years${left ? `, in ${fmtM(left)}` : " (it should already have stopped)"}.` });
+    } else
+      out.routes.push({ key: "life", name: type === "fha" ? "FHA premium is for the life of the loan" : "USDA fee is for the life of the loan", when: null, text: type === "fha" ? (origLtv === null ? "FHA loans since June 2013 keep the premium for life when the first loan was over 90% of the value (enter the original value and amount to check), or 11 years when it was 90% or less." : "Your first loan was over 90% of the value, so the premium never ends on its own.") : "The USDA annual fee never ends on its own." });
+    // Refinance into a conventional loan at 80% or less of today's value.
+    const target = 0.8 * value;
+    const nowOk = cur.balance <= target;
+    const m = firstMonth((k) => balAt(k) <= 0.8 * valueAt(k));
+    out.routes.push({
+      key: "refi",
+      name: "Refinance into a conventional loan with no PMI",
+      now: nowOk,
+      when: m,
+      lump: lumpFor(target),
+      text: nowOk
+        ? `You owe ${pctOf(cur.balance / value)} of today's value, so a conventional refinance needs no PMI. Check the 30-year and 15-year rows above to see if the new rate and closing costs make it worth it.`
+        : `A conventional loan needs no PMI at 80% of value: owe ${money(target)} or less (now ${money(cur.balance)}). ${m !== null ? `At ${(g * 100).toFixed(1)}% a year home value growth that's in about ${fmtM(m)}` : ""}${lumpFor(target) ? `, or pay ${money(lumpFor(target))} toward the loan first` : ""}.`,
+    });
+    out.verdict = nowOk ? { level: "act", text: `You owe ${pctOf(cur.balance / value)} of your home's estimated value, so refinancing into a conventional loan would drop the ${money(mi)} a month ${type === "fha" ? "FHA premium" : "USDA fee"}. Compare the conventional options above.` } : null;
+    return finish(out, mi);
+  }
+
+  // Conventional (and jumbo / other with PMI).
+  const ov = +o.origValue || 0;
+  const midpoint = +o.termYears > 0 && age !== null ? Math.max(0, (+o.termYears * 12) / 2 - age) : null;
+  if (ov) {
+    // The original schedule: balances from the original amount at the note rate. If unknown, today's schedule is used.
+    const m80 = firstMonth((k) => balAt(k) <= 0.8 * ov);
+    const m78 = firstMonth((k) => balAt(k) <= 0.78 * ov);
+    out.routes.push({ key: "ask80", name: "Ask your servicer at 80% of the original value", now: m80 === 0, when: m80, lump: lumpFor(0.8 * ov), text: m80 === 0 ? `You owe ${pctOf(cur.balance / ov)} of the original value, so you can ask to cancel PMI now (in writing, with a good payment history; the servicer may still want proof the value hasn't dropped).` : `You reach 80% of the original ${money(ov)} value (${money(0.8 * ov)}) ${m80 !== null ? `in ${fmtM(m80)}, ${fmtYm(addMonths(day, m80))}` : "late in the loan"}. Paying ${money(lumpFor(0.8 * ov))} extra gets you there now.` });
+    out.routes.push({ key: "auto78", name: "Ends on its own at 78% of the original value", now: m78 === 0, when: midpoint !== null && m78 !== null ? Math.min(m78, midpoint) : m78 ?? midpoint, text: `By law PMI ends automatically at 78% (${money(0.78 * ov)})${m78 !== null ? `, in ${fmtM(m78)}` : ""}${midpoint !== null ? `, and no later than the loan's midpoint (${fmtM(midpoint)})` : ""}.` });
+  } else out.routes.push({ key: "need", name: "Original value needed", when: null, text: "Enter what the home was worth when you got the loan (purchase price or appraisal) to see the 80% and 78% dates." });
+  // Today's value, with a new appraisal.
+  const need = age === null ? 0.75 : age < 24 ? null : age < 60 ? 0.75 : 0.8;
+  if (need === null)
+    out.routes.push({ key: "appraise", name: "New appraisal (today's value)", when: 24 - age, text: `Lenders usually won't use a new appraisal until the loan is 2 years old (${fmtM(24 - age)} from now), unless the value rose from improvements you made.` });
+  else {
+    const target = need * value;
+    const nowOk = cur.balance <= target;
+    const m = firstMonth((k) => {
+      const a = age === null ? 24 : age + k;
+      const t = (a < 24 ? 0 : a < 60 ? 0.75 : 0.8) * valueAt(k);
+      return a >= 24 && balAt(k) <= t;
+    });
+    out.routes.push({
+      key: "appraise",
+      name: `New appraisal at ${Math.round(need * 100)}% of today's value`,
+      now: nowOk,
+      when: m,
+      lump: lumpFor(target),
+      cost: +o.appraisal || 500,
+      text: `${age === null ? "Assuming the loan is 2 to 5 years old (enter when it started to check). " : `Your loan is ${fmtM(age)} old, so lenders want ${Math.round(need * 100)}% or less of the appraised value${age < 60 ? ` (80% once it's 5 years old, in ${fmtM(60 - age)})` : ""}. `}At ${money(value)} that's ${money(target)} or less; you owe ${money(cur.balance)} (${pctOf(cur.balance / value)}). ${nowOk ? "You qualify now, if the appraisal comes in near the estimate." : `${lumpFor(target) ? `Pay ${money(lumpFor(target))} extra to qualify now` : ""}${m !== null ? `${lumpFor(target) ? ", or" : ""} with ${(g * 100).toFixed(1)}% a year value growth you'd qualify in about ${fmtM(m)} (${fmtYm(addMonths(day, m))})` : ""}.`} An appraisal costs about ${money(+o.appraisal || 500)}.`,
+    });
+  }
+  // The earliest the PMI would come off without doing anything (automatic 78% / midpoint), for the savings figure.
+  const auto = out.routes.find((r) => r.key === "auto78")?.when ?? null;
+  out.autoEnd = auto;
+  for (const r of out.routes) {
+    if (r.when === null || r.when === undefined || auto === null) continue;
+    const start = r.now ? 0 : r.when;
+    r.saves = Math.max(0, mi * (auto - start)) - (r.cost || 0);
+  }
+  for (const r of out.routes)
+    if (r.lump > 0 && auto !== null) {
+      // Insurance saved by qualifying now instead of when this route would qualify anyway.
+      r.lumpMonths = r.when !== null && r.when !== undefined ? r.when : auto;
+      r.lumpSaves = mi * r.lumpMonths;
+      r.lumpInterest = interestSaved(Math.min(r.lump, cur.balance));
+      r.lumpYield = (mi * 12) / r.lump + cur.rate / 100;
+    }
+  const now = out.routes.filter((r) => r.now);
+  if (now.length) {
+    const r = now.sort((a, b) => (a.cost || 0) - (b.cost || 0))[0];
+    out.verdict = { level: "act", text: `You can drop your ${money(mi)} a month PMI now: ${r.key === "ask80" ? "ask your servicer to cancel it, since you owe under 80% of the original value" : "order an appraisal through your servicer, since you owe under " + Math.round(need * 100) + "% of today's estimated value"}.${auto ? ` Left alone it would run ${fmtM(auto)} more, about ${money(mi * auto)}.` : ""}` };
+  }
+  return finish(out, mi);
+}
+function finish(out, mi) {
+  if (!out.verdict) {
+    const timed = out.routes.filter((r) => r.when !== null && r.when !== undefined && r.when > 0).sort((a, b) => a.when - b.when);
+    const lump = out.routes.filter((r) => r.lump > 0).sort((a, b) => a.lump - b.lump)[0];
+    out.verdict = {
+      level: "wait",
+      text: `Not yet. ${timed.length ? `The earliest way out is "${timed[0].name.toLowerCase()}", in about ${fmtM(timed[0].when)}.` : ""}${lump ? ` Paying ${money(lump.lump)} toward the balance would end it now${lump.lumpMonths ? `, ${fmtM(lump.lumpMonths)} sooner, saving about ${money(lump.lumpSaves)} of insurance${lump.lumpYield ? ` (about ${(lump.lumpYield * 100).toFixed(1)}% a year on that cash while it lasts, counting your loan's rate)` : ""}` : ""}.` : ""}`,
+    };
+  }
+  return out;
+}
+const money = (n) => "$" + Math.round(n).toLocaleString("en-US");
+const pctOf = (v) => `${Math.round(v * 1000) / 10}%`;
+const fmtM = (m) => {
+  const y = Math.floor(m / 12),
+    mo = m % 12;
+  return `${y ? `${y} yr${y === 1 ? "" : "s"}` : ""}${y && mo ? " " : ""}${mo || !y ? `${mo} mo` : ""}`;
+};
+const fmtYm = (ym) => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
