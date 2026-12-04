@@ -1,0 +1,36 @@
+# Job and labor-market data for the Professional Development page (/admin/career/): public company job boards, remote
+# job boards, FRED, Indeed Hiring Lab and CompTIA, all free and keyless. Writes owner-only Firestore docs
+# private/career_jobs*, private/career_pay and private/career_market. Runs every morning and when the page's
+# "Update now" starts it. The log shows only counts. See scripts/career/sync.mjs.
+name: Career sync
+
+on:
+  schedule:
+    - cron: "41 13 * * *" # about 5:41 AM Pacific (6:41 in summer)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: career-sync
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/career
+            admin/career
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read job boards and the job market
+        run: node scripts/career/sync.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
