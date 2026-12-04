@@ -189,3 +189,35 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .sub-ctl select, .tx-rep, .sub-fix, #auditTag { background: var(--surface); color: var(--text); }
 .sub-ctl select option, .tx-rep option, .sub-fix option, #auditTag option, .viz-tbl select option { background: var(--surface); color: var(--text); }
 #renewals .viz-tbl td:nth-child(2), #renewals .viz-tbl th:nth-child(2), #subAudit .viz-tbl td:first-child, #subAudit .viz-tbl th:first-child { text-align: left; }
+/* ---------- Compensation tab ---------- */
+:root { --viz-s4: #8b5cc7; --viz-s5: #8a8a8a; }
+@media (prefers-color-scheme: dark) { :root { --viz-s4: #a98be0; --viz-s5: #9a9a9a; } }
+.viz .s4, .key.s4 { fill: var(--viz-s4); background: var(--viz-s4); }
+.viz .s5, .key.s5 { fill: var(--viz-s5); background: var(--viz-s5); }
+.viz path.viz-line { fill: none; }
+.viz .viz-line.s1 { stroke: var(--viz-s1); }
+.viz .viz-line.s2 { stroke: var(--viz-s2); }
+.viz .viz-line.s3 { stroke: var(--viz-s3); }
+.viz .viz-line.s4 { stroke: var(--viz-s4); }
+.viz .viz-line.s5 { stroke: var(--viz-s5); }
+.viz .viz-dash { stroke-dasharray: 5 4; }
+.viz .viz-proj { opacity: 0.55; }
+.viz .viz-mark { stroke-width: 1.5; stroke-dasharray: 3 3; }
+.viz .viz-mark.s2 { stroke: var(--viz-s2); }
+.viz .viz-mark.s3 { stroke: var(--viz-s3); }
+.viz-legend { flex-wrap: wrap; }
+.key.key-dash { height: 3px; width: 14px; vertical-align: 3px; }
+#comp .cr-sec { grid-column: 1 / -1; margin: 6px 0 -4px; font-size: 0.9rem; }
+#comp .cr-sec:first-child { margin-top: 0; }
+#comp .cr-found { font-size: 0.7rem; padding: 0 6px; margin-left: 4px; font-weight: 400; background: color-mix(in srgb, var(--fin-pos) 18%, transparent); }
+#comp .cr-verdict { font-size: 0.95rem; padding: 4px 12px; }
+#comp .cr-verdict.pos { background: color-mix(in srgb, var(--fin-pos) 18%, transparent); }
+#comp .cr-verdict.neg { background: color-mix(in srgb, var(--fin-neg) 18%, transparent); }
+#comp .cr-verdict.amb { background: color-mix(in srgb, var(--fin-amb) 18%, transparent); }
+#comp .cr-tiles { margin-top: 14px; }
+#comp .cr-tbl th:first-child, #comp .cr-tbl td:first-child { text-align: left; }
+#comp .cr-acts { white-space: nowrap; }
+#comp .cr-stocks { align-items: center; margin-bottom: 8px; }
+#comp .cr-stocks input { width: 14rem; max-width: 100%; }
+#comp .cr-form .set-grid label { min-width: 0; }
+#comp #crBars, #comp #crSalChart, #comp #crStock, #comp #crVestBars { margin-top: 10px; }

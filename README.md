@@ -172,6 +172,12 @@ the saved copy. Hidden projects are still in the public JSON file, so don't put 
   It is also the OAuth return page for banks that sign in on their own site.
 - Before any bank is linked, a hand-pasted snapshot (`private/finance`) can fill the Contract target tab.
 
+**Compensation tab** (`#comp`): annual comp reviews (salary, bonus, LTI, special awards), typed in or read from an
+uploaded statement PDF/photo in the browser (`comp-read.js`), compared year over year and against CPI-U, with RSU
+vesting valued from a tracked stock and a projection (`comp-calc.js`, `comp.js`). Reviews live in `private/fin_comp`.
+The Finance sync workflow's "Market data" step (`scripts/finance/market.mjs`, also `task: market`) saves free CPI
+(FRED, BLS fallback) and daily closes (Yahoo chart data) for tracked tickers to `private/fin_market`. No keys needed.
+
 ### Finance setup
 
 1. Plaid: create an account at [dashboard.plaid.com](https://dashboard.plaid.com/), request Production access, and add

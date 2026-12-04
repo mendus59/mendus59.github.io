@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "sync, link (make a Plaid Link token) or exchange (finish linking a bank, then sync)"
+        description: "sync, link (make a Plaid Link token), exchange (finish linking a bank, then sync) or market (stock prices and CPI only)"
         type: choice
-        options: [sync, link, exchange]
+        options: [sync, link, exchange, market]
         default: sync
 
 permissions:
@@ -36,6 +36,7 @@ jobs:
         with:
           node-version: 22
       - name: Sync
+        if: inputs.task != 'market'
         run: node scripts/finance/sync.mjs
         env:
           TASK: ${{ inputs.task || 'sync' }}
@@ -47,3 +48,9 @@ jobs:
           RENTCAST_API_KEY: ${{ secrets.RENTCAST_API_KEY }}
           COINBASE_API_KEY_NAME: ${{ secrets.COINBASE_API_KEY_NAME }}
           COINBASE_API_PRIVATE_KEY: ${{ secrets.COINBASE_API_PRIVATE_KEY }}
+      # Stock prices and CPI for the Compensation tab (free, no keys). Runs even if the bank sync failed.
+      - name: Market data
+        if: always() && (inputs.task == 'sync' || inputs.task == 'market' || github.event_name == 'schedule')
+        run: node scripts/finance/market.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
