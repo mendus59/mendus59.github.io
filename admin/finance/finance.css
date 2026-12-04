@@ -246,3 +246,4 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .viz .viz-hit:hover .viz-dot-sm, .viz .viz-hit:focus .viz-dot-sm { opacity: 1; }
 #refi .rf-rates td:nth-child(4), #refi .rf-rates th:nth-child(4) { text-align: left; white-space: normal; font-size: 0.85rem; }
 #refi .rf-rates td:first-child { min-width: 180px; }
+#refi .rf-mi td:first-child { min-width: 260px; } #refi .rf-mi small { line-height: 1.4; display: inline-block; margin-top: 2px; }

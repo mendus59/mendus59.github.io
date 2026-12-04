@@ -9,7 +9,7 @@ import * as owner from "../owner.js";
 import { readJsonDoc, startWorkflow } from "./sync.js";
 import { readFile } from "./taxforms.js";
 import { parseMortgageStatement } from "./refi-read.js";
-import { currentLoan, marketRates, optionTemplates, evaluate, recastOption, triggerRate, verdict, outlook, conformingLimit, CREDIT, addMonths, latest } from "./refi-calc.js";
+import { currentLoan, marketRates, optionTemplates, evaluate, recastOption, triggerRate, verdict, outlook, conformingLimit, CREDIT, addMonths, latest, miPlan } from "./refi-calc.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const money0 = (n) => (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n)).toLocaleString("en-US");
@@ -33,7 +33,7 @@ const tile = (v, label, c = "") => `<div class="fin-tile"><b class="${c}">${v}</
 
 const state = { doc: null, rates: null, loaded: false, msg: "", saveTimer: null, range: 5, pendingFill: null };
 const EMPTY = { loan: {}, plan: {}, quotes: [] };
-const PLAN_DEFAULTS = { cashDown: 0, closingPct: 2.5, roll: false, points: 0, pointCut: 0.25, credit: "GE740", stayYears: 10, vaFirstUse: true };
+const PLAN_DEFAULTS = { growth: 3, appraisal: 500, cashDown: 0, closingPct: 2.5, roll: false, points: 0, pointCut: 0.25, credit: "GE740", stayYears: 10, vaFirstUse: true };
 
 async function load() {
   const [doc, rates] = await Promise.all([readJsonDoc("fin_refi"), readJsonDoc("fin_rates").catch(() => null)]);
@@ -174,6 +174,7 @@ const LOAN_FIELDS = [
   ["maturity", "Last payment (maturity) month", "month"],
   ["monthsLeft", "Or: payments left", "number", "Optional, if you don't know the maturity date."],
   ["origAmount", "Original loan amount ($)", "number"],
+  ["origValue", "Home value when you got the loan ($)", "number", "Purchase price or the original appraisal. Sets the PMI dates."],
   ["origDate", "Loan started", "month"],
   ["termYears", "Original term (years)", "number"],
   ["homeValue", "Home value ($)", "number"],
@@ -188,6 +189,8 @@ const PLAN_FIELDS = [
   ["pointCut", "Rate cut per point (%)", "number", "Usually 0.25. Ask your lender."],
   ["credit", "Credit score", "select", "Sets the conventional rate (and PMI) from the matching index.", CREDIT],
   ["stayYears", "Years you expect to keep the house", "number", "For the 'if you sell or refinance again' line."],
+  ["growth", "Home value growth per year (%)", "number", "For when you'd reach the mortgage insurance limits. 0 to assume no growth."],
+  ["appraisal", "Appraisal cost ($)", "number", "To drop PMI on today's value. Usually $400 to $700."],
   ["limit", "Conforming loan limit in your county ($)", "number", "Blank: the national baseline. A bigger loan is a jumbo."],
   ["vaEligible", "I'm eligible for a VA loan", "check"],
   ["vaFirstUse", "This would be my first VA loan", "check"],
@@ -253,6 +256,7 @@ export async function renderRefi(root, ctx, tip) {
     <div class="set-grid">${PLAN_FIELDS.map((f) => fieldHtml(f, plan, ph)).join("")}</div>
     <p class="muted" role="status" id="rfSaved"></p>
   </form>
+  <div class="panel" id="rfMi"></div>
   <div class="panel" id="rfCompare"></div>
   <div class="panel" id="rfQuotes"></div>
   <div class="panel" id="rfOutlook"></div>
@@ -398,6 +402,7 @@ function results(root, ctx, tip, kn) {
   if (cur.error) {
     q("#rfTop").innerHTML = `<h2 class="fin-h">Should you refinance?</h2><p>${esc(cur.error)} Upload your latest mortgage statement or fill in your loan below to see how each refinance option compares.</p>`;
     q("#rfCompare").innerHTML = "";
+    q("#rfMi").hidden = true;
     drawQuotes(q("#rfQuotes"), () => results(root, ctx, tip, kn));
     drawOutlook(q("#rfOutlook"), rates, day, null, null, tip, () => results(root, ctx, tip, kn));
     return;
@@ -442,6 +447,8 @@ function results(root, ctx, tip, kn) {
       : "";
   const warn = [cur.prepayPenalty ? "Your loan has a prepayment penalty, which isn't counted here. Ask your servicer what it would cost." : "", cur.arm ? "Your loan is adjustable, so its payment can change; a fixed-rate refinance also buys certainty." : "", cur.monthsHow === null ? "" : "", loanIn.asOf && loanIn.asOf < `${+day.slice(0, 4) - 1}${day.slice(4)}` ? `The balance is from ${fmtDay(loanIn.asOf)}; update it from a recent statement for a closer comparison.` : ""].filter(Boolean);
   q("#rfTop").innerHTML = `<h2 class="fin-h">Should you refinance?</h2>${banner}${head}${trigLine}${warn.map((w) => `<p class="fin-alert warn">${esc(w)}</p>`).join("")}`;
+
+  drawMi(q("#rfMi"), cur, loanIn, plan, day, tip);
 
   // ---- comparison ----
   const row = (o) => {
@@ -503,6 +510,54 @@ function details(o, cur, plan, day) {
     if (notes[o.kind]) lines.push(esc(notes[o.kind]));
   }
   return `<details class="rf-opt"><summary><b>${esc(o.name)}</b> · ${pct(o.rate)} · ${money0(o.payment)}/mo <span class="${cls(o.monthlyChange)}">(${signed0(o.monthlyChange)})</span> · total <span class="${cls(o.totalChange)}">${signed0(o.totalChange)}</span></summary><ul>${lines.map((l) => `<li>${l}</li>`).join("")}</ul></details>`;
+}
+
+function drawMi(el, cur, loanIn, plan, day, tip) {
+  const p = miPlan(cur, { origValue: loanIn.origValue, origDate: loanIn.origDate, termYears: loanIn.termYears, growth: plan.growth, appraisal: plan.appraisal, today: day });
+  el.hidden = p.type === "va" && !p.mi;
+  if (el.hidden) return;
+  if (p.none) {
+    el.innerHTML = `<h2 class="fin-h">Mortgage insurance</h2><p class="muted">${esc(p.none)}</p>`;
+    return;
+  }
+  const ov = +loanIn.origValue || 0;
+  const auto = p.autoEnd;
+  const when = (r) => (r.now ? "Now" : r.when === null || r.when === undefined ? "—" : `${yrsMos(r.when)}<br><small class="muted">${fmtMonth(addMonths(day, r.when))}</small>`);
+  el.innerHTML = `<h2 class="fin-h">Mortgage insurance</h2>
+    <p class="rf-banner ${p.verdict.level === "act" ? "pos" : "amb"}">${esc(p.verdict.text)}</p>
+    <div class="fin-tiles">
+      ${tile(money2(p.mi), `${p.type === "fha" ? "FHA premium (MIP)" : p.type === "usda" ? "USDA annual fee" : "PMI"} a month, ${money0(p.mi * 12)} a year`)}
+      ${tile(`${Math.round(p.ltv * 1000) / 10}%`, `You owe of today's ${money0(p.value)} value (equity ${money0(p.value - p.balance)})`)}
+      ${ov ? tile(`${Math.round((p.balance / ov) * 1000) / 10}%`, `You owe of the original ${money0(ov)} value`) : ""}
+      ${auto !== null && auto !== undefined ? tile(yrsMos(auto), `Until it ends on its own, about ${money0(p.mi * auto)} more`) : ""}
+    </div>
+    <div class="fin-scroll"><table class="viz-tbl rf-tbl rf-mi"><tr><th>Way to drop it</th><th>When</th><th>Pay down now to qualify</th><th>Saves</th></tr>
+      ${p.routes.map((r) => `<tr><td><b>${esc(r.name)}</b><br><small class="muted">${esc(r.text)}</small></td><td>${when(r)}</td><td>${r.lump > 0 ? `${money0(r.lump)}${r.lumpSaves ? `<br><small class="muted">${money0(r.lumpSaves)} less insurance (~${(r.lumpYield * 100).toFixed(1)}%/yr)</small>` : ""}` : r.now ? "Nothing" : "—"}</td><td>${r.saves > 0 ? `<span class="pos">${money0(r.saves)}</span>${r.cost ? `<br><small class="muted">after the ${money0(r.cost)} appraisal</small>` : ""}` : "—"}</td></tr>`).join("")}
+    </table></div>
+    <h3>What you owe vs the home's value</h3>
+    <div id="rfMiChart" class="viz-box"></div>
+    ${legend([["s1", `Of today's value${p.growth ? `, growing ${(p.growth * 100).toFixed(1)}% a year` : ""}`], ...(ov ? [["s2", "Of the original value"]] : []), ["s5", "80%, 78% and 75% limits", true]])}
+    <p class="fin-note">On your current payment schedule. Paying down to qualify saves the insurance until that route would have qualified anyway; the yearly percent is that saving plus your loan's rate, as a share of the extra payment. Servicers also require a good payment history (no payment 30+ days late in the last year) and no second mortgage, and may still order their own appraisal.</p>`;
+  const rows = cur.s.rows;
+  const g = p.growth;
+  const H = Math.min(rows.length, Math.max(120, (auto || 0) + 24));
+  const pts1 = [],
+    pts2 = [];
+  for (let m = 0; m <= H; m += 3) {
+    const bal = m ? rows[m - 1]?.bal ?? 0 : cur.balance;
+    pts1.push([m, (bal / (p.value * (1 + g) ** (m / 12))) * 100]);
+    if (ov) pts2.push([m, (bal / ov) * 100]);
+  }
+  lineChart(el.querySelector("#rfMiChart"), [{ name: "Owed vs today's value", cls: "s1", pts: pts1 }, ...(ov ? [{ name: "Owed vs original value", cls: "s2", pts: pts2 }] : [])], tip, {
+    kind: "months",
+    fmt: (v) => `${Math.round(v)}%`,
+    hlines: [
+      { y: 80, label: "80%", cls: "s5" },
+      { y: 78, label: "78%", cls: "s5" },
+      { y: 75, label: "75%", cls: "s5" },
+    ],
+    H: 200,
+  });
 }
 
 function drawQuotes(el, redraw) {
