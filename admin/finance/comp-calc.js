@@ -185,9 +185,21 @@ export function vestSchedule(grant, stock, today, growth = 0) {
     const past = day <= today;
     const yrs = (Date.parse(day) - Date.parse(today)) / (365.25 * 864e5);
     const px = past ? priceOn(stock, day) : now ? now * (1 + growth) ** Math.max(0, yrs) : null;
-    tranches.push({ day, past, shares: shares !== null ? shares / n : null, price: px, value: shares !== null && px ? (shares / n) * px : grant.value / n, est: !px || !price });
+    const award = grant.value / n;
+    const value = shares !== null && px ? (shares / n) * px : award;
+    tranches.push({ day, past, shares: shares !== null ? shares / n : null, price: px, value, award, gain: value - award, est: !px || !price });
   }
-  return { ...grant, grantPrice: price, shares, tranches };
+  // A vested slice counts as sold on its vest day: its gain or loss is final and later moves aren't counted.
+  // Unvested slices are marked at today's price (no growth assumption) for the paper gain or loss.
+  const vested = tranches.filter((t) => t.past);
+  const open = tranches.filter((t) => !t.past);
+  const priced = shares !== null && now;
+  const sold = { value: sum(vested.map((t) => t.value)), award: sum(vested.map((t) => t.award)), count: vested.length };
+  sold.gain = sold.value - sold.award;
+  const unvested = { award: sum(open.map((t) => t.award)), value: priced ? sum(open.map((t) => t.shares)) * now : null, count: open.length };
+  unvested.gain = unvested.value !== null ? unvested.value - unvested.award : null;
+  const known = vested.every((t) => !t.est) && (open.length === 0 || unvested.value !== null);
+  return { ...grant, grantPrice: price, shares, tranches, sold, unvested, total: known ? sold.value + (unvested.value || 0) : null };
 }
 
 // ---------- projection ----------
