@@ -31,6 +31,7 @@ import { renderWeek, renderPlan, renderTaxes, appendInvestments, appendSubAudit 
 import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 import { renderComp } from "./comp.js";
+import { renderRefi } from "./refi.js";
 
 const $ = (id) => document.getElementById(id);
 const PREFS = "finance-prefs";
@@ -565,7 +566,7 @@ async function saveSnapshot(text) {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "spending", "accounts", "networth", "week", "plan", "taxes", "comp", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "networth", "week", "plan", "taxes", "comp", "refi", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -575,7 +576,7 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp", "#refi": "refi" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
     $("manual").open = !state.live && !state.raw;
@@ -585,6 +586,10 @@ function route() {
     // Works before any bank is linked: it has its own data (private/fin_comp, private/fin_market).
     show("comp");
     renderComp($("comp"), tipAttrs);
+  } else if (view === "refi") {
+    // Works before any bank is linked too; uses the linked mortgage, manual house loan and 1098s when there are any.
+    show("refi");
+    renderRefi($("refi"), refiCtx(), tipAttrs);
   } else if (view !== "dash") {
     show(view); // visible first, so charts can measure their width
     renderTab(view);
@@ -594,6 +599,8 @@ function route() {
   }
   window.scrollTo(0, 0);
 }
+
+const refiCtx = () => ({ cfg: state.cfg, snap: state.snap, live: state.live });
 
 function drawSettings() {
   renderSettings($("settingsRoot"), {
@@ -768,6 +775,7 @@ async function boot() {
       if (state.user && !$("networth").hidden) renderTab("networth");
       if (state.user && !$("plan").hidden) renderTab("plan");
       if (state.user && !$("comp").hidden) renderComp($("comp"), tipAttrs);
+      if (state.user && !$("refi").hidden) renderRefi($("refi"), refiCtx(), tipAttrs);
     }, 200);
   });
 

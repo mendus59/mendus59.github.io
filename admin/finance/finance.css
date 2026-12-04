@@ -222,3 +222,27 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #comp .cr-form .set-grid label { min-width: 0; }
 #comp #crBars, #comp #crSalChart, #comp #crStock, #comp #crVestBars { margin-top: 10px; }
 #comp #crNewSym { min-width: min(15rem, 60vw); }
+/* ---------- Refinance tab ---------- */
+#refi .rf-banner { border-left: 4px solid var(--fin-amb); background: color-mix(in srgb, var(--fin-amb) 12%, transparent); padding: 10px 14px; border-radius: 8px; margin: 8px 0 14px; line-height: 1.5; }
+#refi .rf-banner.pos { border-left-color: var(--fin-pos); background: color-mix(in srgb, var(--fin-pos) 14%, transparent); }
+#refi .rf-banner.neg { border-left-color: var(--fin-neg); background: color-mix(in srgb, var(--fin-neg) 12%, transparent); }
+#refi .rf-pill { font-size: 0.72rem; padding: 0 7px; margin-top: 3px; display: inline-block; font-weight: 400; }
+#refi .rf-pill.pos { background: color-mix(in srgb, var(--fin-pos) 18%, transparent); }
+#refi .rf-pill.amb { background: color-mix(in srgb, var(--fin-amb) 18%, transparent); }
+#refi .rf-pill.neg { background: color-mix(in srgb, var(--fin-neg) 16%, transparent); }
+#refi .rf-tbl th:first-child, #refi .rf-tbl td:first-child { text-align: left; }
+#refi .rf-tbl td { vertical-align: top; }
+#refi .rf-tbl small { font-size: 0.78rem; }
+#refi .rf-curRow td { background: var(--chip); font-weight: 600; }
+#refi .rf-sig td:nth-child(2), #refi .rf-sig td:nth-child(4), #refi .rf-sig th { text-align: left; white-space: normal; }
+#refi .rf-sig td:nth-child(4) { min-width: 220px; }
+#refi .rf-opt { border-top: 1px solid var(--border); padding: 8px 0; }
+#refi .rf-opt summary { cursor: pointer; }
+#refi .rf-opt ul { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 4px; font-size: 0.92rem; }
+#refi .rf-cur { margin-top: 4px; }
+#refi .set-grid label { min-width: 0; }
+#refi #rfChart, #refi #rfHist { margin-top: 10px; }
+.viz .viz-dot-sm { stroke-width: 1.5; opacity: 0; }
+.viz .viz-hit:hover .viz-dot-sm, .viz .viz-hit:focus .viz-dot-sm { opacity: 1; }
+#refi .rf-rates td:nth-child(4), #refi .rf-rates th:nth-child(4) { text-align: left; white-space: normal; font-size: 0.85rem; }
+#refi .rf-rates td:first-child { min-width: 180px; }

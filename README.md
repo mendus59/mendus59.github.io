@@ -178,6 +178,15 @@ vesting valued from a tracked stock and a projection (`comp-calc.js`, `comp.js`)
 The Finance sync workflow's "Market data" step (`scripts/finance/market.mjs`, also `task: market`) saves free CPI
 (FRED, BLS fallback) and daily closes (Yahoo chart data) for tracked tickers to `private/fin_market`. No keys needed.
 
+**Refinance tab** (`#refi`): should the house be refinanced, and when. The current loan is typed in, read from an
+uploaded mortgage statement in the browser (`refi-read.js`), or filled from the linked mortgage account, the manual
+house loan and the 1098s. Each loan type (30/20/15-year conventional, FHA, VA, USDA, jumbo, lender quotes, and a
+pay-down-and-recast option) is compared on monthly payment, total cost, payoff date and break-even (`refi-calc.js`,
+`refi.js`), with a verdict at the top and a timing outlook from Treasury yields, Fed, inflation and jobs data. The loan
+and plan live in `private/fin_refi`. The workflow's "Rate data" step (`scripts/finance/rates.mjs`, also `task: rates`)
+saves free FRED series (Freddie Mac PMMS, Optimal Blue rate indexes, DGS10, DGS2, DFF, T5YIE, CPI, UNRATE) to
+`private/fin_rates`. No keys needed.
+
 ### Finance setup
 
 1. Plaid: create an account at [dashboard.plaid.com](https://dashboard.plaid.com/), request Production access, and add

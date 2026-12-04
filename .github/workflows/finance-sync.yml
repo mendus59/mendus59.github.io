@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "sync, link (make a Plaid Link token), exchange (finish linking a bank, then sync) or market (stock prices and CPI only)"
+        description: "sync, link (make a Plaid Link token), exchange (finish linking a bank, then sync) market (stock prices and CPI only) or rates (mortgage rates and economy data only)"
         type: choice
-        options: [sync, link, exchange, market]
+        options: [sync, link, exchange, market, rates]
         default: sync
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 22
       - name: Sync
-        if: inputs.task != 'market'
+        if: inputs.task != 'market' && inputs.task != 'rates'
         run: node scripts/finance/sync.mjs
         env:
           TASK: ${{ inputs.task || 'sync' }}
@@ -52,5 +52,11 @@ jobs:
       - name: Market data
         if: always() && (inputs.task == 'sync' || inputs.task == 'market' || github.event_name == 'schedule')
         run: node scripts/finance/market.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      # Mortgage rates, Treasury yields and economy data for the Refinance tab (free FRED CSVs, no keys).
+      - name: Rate data
+        if: always() && (inputs.task == 'sync' || inputs.task == 'rates' || github.event_name == 'schedule')
+        run: node scripts/finance/rates.mjs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
