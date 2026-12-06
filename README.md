@@ -178,6 +178,14 @@ vesting valued from a tracked stock and a projection (`comp-calc.js`, `comp.js`)
 The Finance sync workflow's "Market data" step (`scripts/finance/market.mjs`, also `task: market`) saves free CPI
 (FRED, BLS fallback) and daily closes (Yahoo chart data) for tracked tickers to `private/fin_market`. No keys needed.
 
+**Investments tab** (`#investments`): how each holding and account is performing. The sync saves every holding Plaid
+reports (shares, price, value, cost basis) plus two years of investment transactions to `private/fin_holdings`, and each
+holding's value once a day to `private/fin_hold_YYYY`; the Market data step saves two years of daily closes for those
+tickers and SPY to `private/fin_prices`. [`investments.js`](admin/finance/investments.js) charts value against money
+added for any period, account or single holding: recorded days come from `private/fin_balances` / `fin_hold_YYYY`, earlier
+days are rebuilt from today's shares, the transactions and each day's close. The asset-mix breakdown and growth
+projection sit below it.
+
 **Refinance tab** (`#refi`): should the house be refinanced, and when. The current loan is typed in, read from an
 uploaded mortgage statement in the browser (`refi-read.js`), or filled from the linked mortgage account, the manual
 house loan and the 1098s. Each loan type (30/20/15-year conventional, FHA, VA, USDA, jumbo, lender quotes, and a

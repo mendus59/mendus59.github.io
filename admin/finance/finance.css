@@ -247,3 +247,14 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #refi .rf-rates td:nth-child(4), #refi .rf-rates th:nth-child(4) { text-align: left; white-space: normal; font-size: 0.85rem; }
 #refi .rf-rates td:first-child { min-width: 180px; }
 #refi .rf-mi td:first-child { min-width: 260px; } #refi .rf-mi small { line-height: 1.4; display: inline-block; margin-top: 2px; }
+/* Investments tab */
+#investments .viz .inv-est { opacity: 0.45; }
+#investments .viz .inv-cross { stroke: var(--viz-base); stroke-width: 1; opacity: 0; }
+#investments .viz .viz-hit:hover .inv-cross, #investments .viz .viz-hit:focus .inv-cross { opacity: 1; }
+#investments .viz .viz-hit:focus rect { stroke: none; }
+#investments .key-dash { background: repeating-linear-gradient(90deg, var(--viz-s3) 0 4px, transparent 4px 7px); height: 3px; width: 14px; vertical-align: 2px; }
+#investments .inv-key-est { background: var(--viz-s1); opacity: 0.45; }
+#investments .inv-row { cursor: pointer; }
+#investments .inv-row:hover td, #investments .inv-row:focus td { background: var(--chip); }
+#investments .inv-row.inv-sel td { background: color-mix(in srgb, var(--viz-s1) 14%, transparent); }
+#investments .inv-tbl td:first-child { min-width: 200px; }
