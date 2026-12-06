@@ -32,6 +32,7 @@ import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 import { renderComp } from "./comp.js";
 import { renderRefi } from "./refi.js";
+import { renderPerformance, forgetHoldings } from "./investments.js";
 
 const $ = (id) => document.getElementById(id);
 const PREFS = "finance-prefs";
@@ -376,6 +377,7 @@ function parseSnapshot(text) {
 
 // Synced data (if the finance sync has run) wins over a pasted snapshot.
 async function loadData() {
+  forgetHoldings();
   const [doc, cfg, index, status] = await Promise.all([
     owner.readDoc("private", "finance"),
     readJsonDoc("finance_config"),
@@ -566,7 +568,7 @@ async function saveSnapshot(text) {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "spending", "accounts", "networth", "week", "plan", "taxes", "comp", "refi", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "networth", "investments", "week", "plan", "taxes", "comp", "refi", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -576,7 +578,7 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp", "#refi": "refi" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#investments": "investments", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp", "#refi": "refi" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
     $("manual").open = !state.live && !state.raw;
@@ -711,7 +713,15 @@ function renderTab(view) {
         appendSubAudit(root, state.snap, tabActions);
     else if (view === "networth") {
       renderNetWorth(root, state.snap, tipAttrs);
+      root.insertAdjacentHTML("beforeend", `<p class="fin-note">Holdings, performance and the investment breakdown are on the <a href="admin/finance/#investments">Investments</a> tab.</p>`);
+    } else if (view === "investments") {
+      // Performance (its own docs, loaded on first visit) on top, then the asset-mix breakdown and projection.
+      root.innerHTML = `<div id="invPerfRoot"></div>`;
       appendInvestments(root, state.snap, prefs, setPrefs, tipAttrs);
+      renderPerformance(root.querySelector("#invPerfRoot"), { snap: state.snap, live: state.live }, prefs, setPrefs, tipAttrs).catch((err) => {
+        console.error(err);
+        root.querySelector("#invPerfRoot").innerHTML = `<div class="panel"><p class="neg">Couldn't load holdings: ${String(err.message).replace(/[<&]/g, "")}</p></div>`;
+      });
     } else if (view === "week") renderWeek(root, state.snap, prefs, setPrefs, tipAttrs);
     else if (view === "plan") renderPlan(root, state.snap, withDefaults(state.cfg), prefs, setPrefs, tabActions, tipAttrs);
     else if (view === "taxes") renderTaxes(root, state.snap, withDefaults(state.cfg), prefs, setPrefs, tabActions, tipAttrs);
@@ -773,6 +783,7 @@ async function boot() {
       lastW = window.innerWidth;
       if (state.user && !$("spending").hidden) renderTab("spending");
       if (state.user && !$("networth").hidden) renderTab("networth");
+      if (state.user && !$("investments").hidden) renderTab("investments");
       if (state.user && !$("plan").hidden) renderTab("plan");
       if (state.user && !$("comp").hidden) renderComp($("comp"), tipAttrs);
       if (state.user && !$("refi").hidden) renderRefi($("refi"), refiCtx(), tipAttrs);

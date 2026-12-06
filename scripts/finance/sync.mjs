@@ -181,6 +181,9 @@ async function sync() {
   const accounts = [];
   const txByMonth = new Map();
   const debts = [];
+  const holdings = []; // private/fin_holdings
+  const invTx = [];
+  const invFailed = new Set(); // banks whose investment data failed this time: keep their old holdings
   const prevIndex = (await readJson("private/fin_index")) || {};
 
   for (const [n, item] of secret.items.entries()) {
@@ -296,27 +299,70 @@ async function sync() {
           });
       }
       log(`  investments: ${value.size} account${value.size === 1 ? "" : "s"}`);
-      // Fees charged inside investment accounts over the last year.
+      // Every holding, for the Investments tab: shares, price, value and cost basis (private/fin_holdings).
+      for (const h of inv.holdings || []) {
+        const x = sec.get(h.security_id) || {};
+        holdings.push({
+          i: item.itemId,
+          a: h.account_id,
+          sid: h.security_id,
+          s: x.ticker_symbol || null,
+          n: (x.name || "").slice(0, 80),
+          t: x.is_cash_equivalent ? "cash" : x.type || "other",
+          q: h.quantity ?? null,
+          p: h.institution_price ?? null,
+          pa: h.institution_price_as_of || null,
+          v: Math.round((h.institution_value || 0) * 100) / 100,
+          cb: h.cost_basis ?? null,
+          cp: x.close_price ?? null,
+          cpa: x.close_price_as_of || null,
+        });
+      }
+      // Investment transactions for two years: fees for the breakdown, and buys, sells, deposits and dividends for
+      // the Investments tab's history and performance.
       try {
         const fees = new Map();
-        for (let offset = 0; offset < 5000; ) {
+        const yearAgo = isoDay(new Date(Date.now() - 365 * 864e5));
+        for (let offset = 0; offset < 10000; ) {
           const r = await plaid("/investments/transactions/get", {
             access_token: item.accessToken,
-            start_date: isoDay(new Date(Date.now() - 365 * 864e5)),
+            start_date: isoDay(new Date(Date.now() - HISTORY_DAYS * 864e5)),
             end_date: isoDay(new Date()),
             options: { count: 500, offset },
           });
-          for (const t of r.investment_transactions || []) if (t.type === "fee") fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.amount || 0) + Math.abs(t.fees || 0));
-          else if (t.fees) fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.fees));
+          const rsec = new Map((r.securities || []).map((x) => [x.security_id, x]));
+          for (const t of r.investment_transactions || []) {
+            const x = rsec.get(t.security_id) || sec.get(t.security_id) || {};
+            invTx.push({
+              i: item.itemId,
+              a: t.account_id,
+              sid: t.security_id || null,
+              s: x.ticker_symbol || null,
+              n: x.name ? x.name.slice(0, 80) : null,
+              cash: !!x.is_cash_equivalent,
+              d: t.date,
+              ty: t.type,
+              st: t.subtype,
+              q: t.quantity ?? 0,
+              p: t.price ?? null,
+              amt: t.amount ?? 0,
+              f: t.fees ?? 0,
+            });
+            if (t.date < yearAgo) continue;
+            if (t.type === "fee") fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.amount || 0) + Math.abs(t.fees || 0));
+            else if (t.fees) fees.set(t.account_id, (fees.get(t.account_id) || 0) + Math.abs(t.fees));
+          }
           offset += (r.investment_transactions || []).length;
           if (offset >= r.total_investment_transactions || !(r.investment_transactions || []).length) break;
         }
         for (const a of accounts) if (a.itemId === item.itemId && a.mix) a.fees12 = Math.round((fees.get(a.id) || 0) * 100) / 100;
       } catch (e) {
-        log(`  investment fees: ${e.code}`);
+        log(`  investment transactions: ${e.code}`);
+        invFailed.add(item.itemId);
       }
     } catch (e) {
       log(`  investments: ${e.code}`);
+      if (e.code !== "PRODUCTS_NOT_SUPPORTED" && e.code !== "NO_INVESTMENT_ACCOUNTS") invFailed.add(item.itemId);
     }
     // Keep the previous transactions for a bank whose transactions failed this time.
     if (st.errors.some((x) => x.startsWith("transactions"))) st.keepOld = true;
@@ -338,6 +384,7 @@ async function sync() {
   }
 
   await coinbase(accounts);
+  await saveHoldings(accounts, holdings, invTx, invFailed);
 
   const months = [...txByMonth.keys()].sort();
   log(`Saving ${months.length} months…`);
@@ -354,6 +401,40 @@ async function sync() {
   );
   for (const d of Object.keys(history).sort().slice(0, -1100)) delete history[d];
   await writeJson("private/fin_balances", history);
+}
+
+// ---------- holdings ----------
+// private/fin_holdings: { at, day, holdings: [...], tx: [...] } (shapes above; Coinbase added with i/a "coinbase").
+// private/fin_hold_YYYY: { "YYYY-MM-DD": { "<account id prefix>:<ticker or security id>": [shares, value] } }, one doc
+// a year, so each holding's real daily value is kept even for funds with no public price.
+async function saveHoldings(accounts, holdings, invTx, invFailed) {
+  const prev = invFailed.size ? (await readJson("private/fin_holdings")) || {} : {};
+  if (invFailed.size) {
+    holdings.push(...(prev.holdings || []).filter((h) => invFailed.has(h.i)));
+    if (!invTx.some((t) => invFailed.has(t.i))) invTx.push(...(prev.tx || []).filter((t) => invFailed.has(t.i)));
+  }
+  const cb = accounts.find((a) => a.id === "coinbase" && !a.stale);
+  for (const h of cb?.holdings || [])
+    holdings.push({ i: "coinbase", a: "coinbase", sid: `cb-${h.c}`, s: h.c, n: h.c, t: STABLE.includes(h.c) ? "cash" : "cryptocurrency", q: h.qty, p: h.qty ? h.usd / h.qty : null, v: h.usd, cb: null });
+  if (!holdings.length && !invTx.length) return;
+  invTx.sort((a, b) => b.d.localeCompare(a.d));
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+  let doc = { at: new Date().toISOString(), day, holdings, tx: invTx };
+  // Firestore docs top out at 1 MB: drop the oldest transactions if it comes to that.
+  while (JSON.stringify(doc).length > 900000 && doc.tx.length > 100) doc = { ...doc, tx: doc.tx.slice(0, Math.floor(doc.tx.length * 0.8)), trimmed: true };
+  await writeJson("private/fin_holdings", doc);
+  const path = `private/fin_hold_${day.slice(0, 4)}`;
+  const hist = (await readJson(path)) || {};
+  const snap = {};
+  for (const h of holdings) {
+    if (!h.v && !h.q) continue;
+    const k = `${h.a.slice(0, 8)}:${h.s || h.sid.slice(0, 10)}`;
+    const cur = snap[k] || [0, 0];
+    snap[k] = [Math.round((cur[0] + (h.q || 0)) * 1e4) / 1e4, Math.round((cur[1] + h.v) * 100) / 100];
+  }
+  hist[day] = snap;
+  await writeJson(path, hist);
+  log(`Holdings: ${holdings.length}, investment transactions: ${doc.tx.length}.`);
 }
 
 // ---------- Coinbase ----------

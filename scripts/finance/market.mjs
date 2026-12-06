@@ -89,8 +89,8 @@ async function cpiFromBls() {
   return [...out].sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-async function stock(sym) {
-  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=10y&interval=1d&includePrePost=false&events=split`, { headers: UA });
+async function stock(sym, range = "10y") {
+  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${range}&interval=1d&includePrePost=false&events=split`, { headers: UA });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const r = (await res.json())?.chart?.result?.[0];
   const ts = r?.timestamp || [];
@@ -144,4 +144,33 @@ for (const s of syms) {
 log(`Stocks: ${ok} of ${syms.length} updated.`);
 out.problems = problems;
 await writeJson("private/fin_market", out);
+
+// ---------- investment holdings (Investments tab) ----------
+// Two years of daily closes for every ticker in private/fin_holdings (held now or traded in the last two years), plus
+// the S&P 500 (SPY) to compare against. Crypto uses Yahoo's "BTC-USD" style symbols. → private/fin_prices:
+//   { at, p: { SYM: { y: "yahoo symbol", name, d: [["YYYY-MM-DD", close]] } } }
+const held = await readJson("private/fin_holdings").catch(() => null);
+if (held) {
+  const want = new Map([["SPY", "SPY"]]);
+  for (const h of [...(held.holdings || []), ...(held.tx || [])]) {
+    const s = (h.s || "").toUpperCase();
+    if (!s || h.t === "cash" || h.cash || !/^[A-Z][A-Z0-9.\-]{0,9}$/.test(s)) continue;
+    const crypto = h.t === "cryptocurrency" || h.i === "coinbase";
+    want.set(s, crypto ? `${s}-USD` : s.replace(".", "-"));
+  }
+  const prevP = (await readJson("private/fin_prices").catch(() => null))?.p || {};
+  const p = {};
+  let got = 0;
+  for (const [s, y] of [...want].slice(0, 80)) {
+    try {
+      const r = await stock(y, "2y");
+      p[s] = { y, name: r.name, d: r.d };
+      got++;
+    } catch {
+      if (prevP[s]) p[s] = prevP[s];
+    }
+  }
+  await writeJson("private/fin_prices", { at: new Date().toISOString(), p });
+  log(`Holding prices: ${got} of ${want.size} updated.`);
+}
 log("Done.");
