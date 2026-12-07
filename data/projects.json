@@ -1,5 +1,45 @@
 [
   {
+    "slug": "freshforager",
+    "name": "FreshForager",
+    "category": "outdoors",
+    "tagline": "What's in season and what to forage in the Pacific Northwest each month, what goes with it, and what to cook.",
+    "description": [
+      "Browse produce, seafood and wild foods in season by month, with a separate forage and harvest view and safety notes.",
+      "Pick ingredients to get ranked pairings and recipe ideas that use your basket.",
+      "Hundreds of diet-tagged recipes, plus an index of recipes from Michelin-starred chefs.",
+      "See calories, macros and vitamins per serving from USDA data, and compare substitutions side by side.",
+      "Plan a week of meals with daily nutrition totals and an aisle-sorted grocery list.",
+      "Works without an account; sign in with Google to sync recipes and plans and share them with friends."
+    ],
+    "icon": "assets/icons/freshforager.svg",
+    "skills": [
+      "JavaScript",
+      "React",
+      "Firebase",
+      "Data sourcing"
+    ],
+    "stack": [
+      "React",
+      "Vite",
+      "Firebase",
+      "Firestore",
+      "USDA nutrient data"
+    ],
+    "links": [
+      {
+        "label": "Open FreshForager",
+        "url": "https://patmendus.com/FreshForager/",
+        "primary": true
+      },
+      {
+        "label": "Source",
+        "url": "https://github.com/mendus59/FreshForager"
+      }
+    ],
+    "screenshot": "assets/screenshots/freshforager.jpg"
+  },
+  {
     "slug": "journeys",
     "name": "Journeys",
     "category": "outdoors",
