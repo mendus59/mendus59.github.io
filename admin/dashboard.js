@@ -33,7 +33,6 @@ export const ENGINES = {
 };
 
 const TYPES = {
-  clock: { name: "Clock", size: "s", dims: [3, 4], make: () => ({ hour24: false }) },
   weather: { name: "Weather", size: "s", dims: [5, 10], make: () => ({ place: "", lat: null, lon: null, units: "fahrenheit" }) },
   bookmarks: { name: "Bookmarks", size: "w", dims: [8, 5], make: () => ({ title: "Bookmarks", links: [] }) },
   notes: { name: "Notes", size: "s", dims: [4, 7], make: () => ({ title: "Notes", text: "" }) },
@@ -98,7 +97,6 @@ export function compact(widgets) {
 const DEFAULT = () => ({
   search: { engine: "google" },
   widgets: [
-    { id: uid(), type: "clock", size: "s", ...TYPES.clock.make() },
     { id: uid(), type: "weather", size: "s", ...TYPES.weather.make() },
     { id: uid(), type: "notes", size: "s", ...TYPES.notes.make() },
     { id: uid(), type: "bookmarks", size: "w", ...TYPES.bookmarks.make() },
@@ -199,6 +197,16 @@ export async function loadDashboard() {
     const [dash, tools] = await Promise.all([owner.readDoc("private", "dashboard"), owner.readDoc("private", "tools")]);
     state.dash = dash?.widgets ? { search: dash.search ?? { engine: "google" }, widgets: dash.widgets, added: dash.added ?? [] } : DEFAULT();
     const before = JSON.stringify(state.dash.widgets);
+    // The clock moved out of the widgets into the nav bar: drop old clock widgets, keeping their 24-hour choice.
+    const clocks = state.dash.widgets.filter((w) => w.type === "clock");
+    if (clocks.length) {
+      if (clocks.some((w) => w.hour24)) {
+        try {
+          localStorage.setItem("nav.clock24", "1");
+        } catch {}
+      }
+      state.dash.widgets = state.dash.widgets.filter((w) => w.type !== "clock");
+    }
     settle(migrate(state.dash.widgets));
     // New widget types are placed on an existing layout once, top left; removing one later keeps it removed.
     for (const type of ["brief"]) {
@@ -394,25 +402,6 @@ function wireGrip(el, w) {
 // ---------- widgets ----------
 
 const RENDER = {
-  clock(w, body) {
-    const draw = () => {
-      const now = new Date();
-      body.innerHTML = `
-        <p class="clock-time">${esc(now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: !w.hour24 }))}</p>
-        <p class="muted">${esc(now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}</p>`;
-      if (state.editing) {
-        body.insertAdjacentHTML("beforeend", `<label class="check"><input type="checkbox" ${w.hour24 ? "checked" : ""}> 24-hour time</label>`);
-        body.querySelector("input").addEventListener("change", (e) => {
-          w.hour24 = e.target.checked;
-          save();
-          draw();
-        });
-      }
-    };
-    draw();
-    if (!state.editing) state.timers.push(setInterval(draw, 15000));
-  },
-
   weather(w, body) {
     if (state.editing || w.lat == null) {
       body.innerHTML = `
