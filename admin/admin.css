@@ -156,7 +156,6 @@ input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
 .widget-form { gap: 10px; }
 .widget .check { display: flex; align-items: center; gap: 8px; font-size: 0.95rem; }
 
-.clock-time { font-size: 2.4rem; font-weight: 700; line-height: 1.1; }
 
 .wx-now { display: flex; align-items: center; gap: 12px; }
 .wx-icon { font-size: 2.2rem; }
@@ -217,10 +216,14 @@ input[readonly], textarea[readonly] { opacity: 0.7; cursor: not-allowed; }
 .admin-nav-links a:hover { background: var(--chip); }
 .admin-nav-links a[aria-current="page"] { background: var(--accent); color: var(--accent-text); }
 .admin-nav #signout { flex: none; }
+.admin-nav-clock { flex: none; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted, inherit); font: inherit; font-size: 0.88rem; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.admin-nav-clock:hover { background: var(--chip); }
+.admin-nav-clock-time { font-weight: 700; color: var(--text); }
 .admin-header { padding-top: 20px; }
 @media (max-width: 600px) {
   .admin-nav-inner { flex-wrap: wrap; gap: 0 12px; padding-top: 6px; }
   .admin-nav-home { flex: 1; }
+  .admin-nav-clock-date { display: none; }
   .admin-nav-links { order: 3; flex: 0 0 100%; padding: 4px 0 8px; }
 }
 
