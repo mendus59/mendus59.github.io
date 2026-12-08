@@ -143,6 +143,32 @@ const norm = (u) => String(u ?? "").trim().toLowerCase().replace(/[?#].*$/, "").
 // The owner's GitHub Pages sites are served from the custom domain of the user site.
 const PAGES_DOMAINS = { mendus59: "https://patmendus.com" };
 const pagesOrigin = (owner) => PAGES_DOMAINS[owner.toLowerCase()] ?? `https://${owner.toLowerCase()}.github.io`;
+/**
+ * The live URL for a repo: its homepage, except that a homepage pointing at the owner's own Pages
+ * sites is normalised. <owner>.github.io links move to the custom domain, and a link to a project
+ * path that no longer matches the repo name (after a rename, e.g. academy_award_tracker -> Nominated)
+ * falls back to the current Pages URL. Homepages on other domains (executiveexaminer.com) are kept.
+ */
+export function liveUrl({ homepage, owner, name, hasPages, origin = pagesOrigin(owner) }) {
+  const pagesUrl = hasPages ? `${origin}/${name}/` : "";
+  let home = /^https?:\/\//i.test(homepage ?? "") ? homepage.trim() : "";
+  if (!home) return pagesUrl;
+  let u;
+  try {
+    u = new URL(home);
+  } catch {
+    return pagesUrl;
+  }
+  if (u.hostname.toLowerCase() === `${owner.toLowerCase()}.github.io`) {
+    u = new URL(u.pathname + u.search + u.hash, origin);
+    home = u.href;
+  }
+  if (pagesUrl && u.origin === new URL(origin).origin) {
+    const first = decodeURIComponent(u.pathname.split("/")[1] ?? "");
+    if (first.toLowerCase() !== name.toLowerCase() && first !== "apps") return pagesUrl;
+  }
+  return home;
+}
 const isGitHub = (u) => /^https:\/\/github\.com\//i.test(u ?? "");
 
 /** {tag, asset} | {latest:true, asset} for a release-download link of this repo, else null. */
@@ -263,10 +289,9 @@ export async function syncCards({ dryRun }) {
       const info = await api(`/repos/${repo}`);
       if (!info || info.private) throw new Error("repo not found or not public");
       const readme = await api(`/repos/${repo}/readme`, "application/vnd.github.raw+json").then((b) => b?.toString("utf8") ?? "", () => "");
-      const homepage = /^https?:\/\//i.test(info.homepage ?? "") ? info.homepage.trim() : "";
       const owner = info.owner.login.toLowerCase();
       const pagesUrl = info.has_pages ? `${pagesOrigin(owner)}/${info.name}/` : "";
-      const liveNow = homepage || pagesUrl;
+      const liveNow = liveUrl({ homepage: info.homepage, owner, name: info.name, hasPages: info.has_pages });
       const links = (p.links ??= []);
       const cardLive = links.find((l) => /^https?:\/\//i.test(l.url) && !isGitHub(l.url))?.url ?? "";
 
