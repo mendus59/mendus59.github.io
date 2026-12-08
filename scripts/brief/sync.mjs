@@ -1,7 +1,8 @@
 // Daily IAM news brief for the admin dashboard (run by .github/workflows/brief-sync.yml). No AI and no paid APIs:
 // free public feeds plus keyword rules. No dependencies: Node 22's fetch and crypto.
 //
-// For the previous calendar day in Pacific Time (or BRIEF_DATE=YYYY-MM-DD) it collects:
+// For the previous calendar day in Pacific Time plus the night after it, up to when it runs (or BRIEF_DATE=YYYY-MM-DD,
+// which covers that day through 9 AM the next morning) it collects:
 //   - Google News RSS searches: Disney layoffs, leadership, strategy/earnings, workforce policy; Okta news; identity
 //     vulnerabilities and attacks; security incidents at Disney and its brands; IAM vendor news.
 //   - CISA's Known Exploited Vulnerabilities catalog (additions that day).
@@ -34,11 +35,17 @@ const TZ = "America/Los_Angeles";
 const pacificDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 const shiftDay = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const DAY = /^\d{4}-\d{2}-\d{2}$/.test(env.BRIEF_DATE || "") ? env.BRIEF_DATE : shiftDay(pacificDay(new Date()), -1);
-// Offset of Pacific time from UTC on that day, like "-08:00".
-const pacificOffset = (() => {
-  const p = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "longOffset" }).formatToParts(new Date(`${DAY}T12:00:00Z`));
+// Offset of Pacific time from UTC on a day, like "-08:00".
+const offsetOn = (ymd) => {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "longOffset" }).formatToParts(new Date(`${ymd}T12:00:00Z`));
   return (p.find((x) => x.type === "timeZoneName")?.value || "GMT-08:00").replace("GMT", "") || "-08:00";
-})();
+};
+const pacificHour = (d) => +new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", hourCycle: "h23" }).format(d);
+// The news window: midnight Pacific at the start of DAY until now (a past date: until 9 AM the morning after).
+const NOW = Date.now();
+const FROM = Date.parse(`${DAY}T00:00:00${offsetOn(DAY)}`);
+const TO = Math.min(NOW, Date.parse(`${shiftDay(DAY, 1)}T09:00:00${offsetOn(shiftDay(DAY, 1))}`));
+const inWindow = (t) => Number.isFinite(t) && t >= FROM && t <= TO;
 
 // ---------- Google: Firestore over REST, as the service account ----------
 
@@ -132,10 +139,7 @@ function rssItems(xml) {
   }));
 }
 
-const onDay = (dateStr) => {
-  const t = Date.parse(dateStr);
-  return Number.isFinite(t) && pacificDay(new Date(t)) === DAY;
-};
+const onDay = (dateStr) => inWindow(Date.parse(dateStr));
 
 // ---------- rules ----------
 // A search is a Google News query plus a test the headline must pass (so "Disney" results are really about Disney).
@@ -204,8 +208,8 @@ const SEARCHES = [
     rules: [
       [/breach|hack|compromis|incident|attack|stolen|leak|vishing|phish|extortion|threat actor|shinyhunters|scattered spider/i, "red", "Security Event", 9, "An Okta security event can touch Disney's tenant and every app you've integrated."],
       [/vulnerab|cve|flaw|patch|exploit|bypass/i, "red", "Vulnerability/Patch Required", 8, "Check whether Disney's Okta setup or your integrations need a patch or config change."],
-      [/outage|down\b|disruption|degrad/i, "red", "Okta Platform", 8, "An Okta outage blocks sign-in to the apps you support."],
       [/stock|shares|earnings|revenue|analyst|price target|forecast|quarter|fiscal|guidance|outlook|nasdaq|invest|short interest|float|rating|downgrade|upgrade/i, "blue", "Industry Trend", 2, "Okta business news; no direct effect on integrations."],
+      [/outage|(service|login|sign-in|is) down\b|disruption|degrad/i, "red", "Okta Platform", 8, "An Okta outage blocks sign-in to the apps you support."],
       [/\bpricing\b|price (increase|hike|change)|licens|retire|deprecat|end of life|sunset/i, "yellow", "Okta Platform", 6, "Pricing or product retirements can change what Disney buys and how integrations are built."],
       [/launch|announc|introduc|\bnew\b|release|\bai\b|agent|feature|preview|general availability/i, "green", "Okta Platform", 4, "New Okta capability you may be able to use in integrations."],
       [/./, "yellow", "Okta Platform", 4, "Okta news worth a glance."],
@@ -284,7 +288,8 @@ const IDENTITY_VULN = /\b(okta|auth0|saml|sso|single sign-on|oauth|openid|oidc|s
 
 async function kev() {
   const data = await get("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", { json: true });
-  const added = (data.vulnerabilities || []).filter((v) => v.dateAdded === DAY);
+  const today = pacificDay(new Date(TO));
+  const added = (data.vulnerabilities || []).filter((v) => v.dateAdded === DAY || v.dateAdded === today);
   const out = [];
   const other = [];
   for (const v of added) {
@@ -325,8 +330,9 @@ const NVD_IDENTITY = /\b(saml|openid|oidc|oauth2?|scim|single sign-on|sso|identi
 const trim = (s, n) => (s.length > n ? `${s.slice(0, n - 1).replace(/\s+\S*$/, "")}…` : s);
 
 async function nvd() {
-  const start = encodeURIComponent(`${DAY}T00:00:00.000${pacificOffset}`);
-  const end = encodeURIComponent(`${DAY}T23:59:59.999${pacificOffset}`);
+  const iso = (t) => new Date(t).toISOString().replace("Z", "+00:00");
+  const start = encodeURIComponent(iso(FROM));
+  const end = encodeURIComponent(iso(TO));
   const out = [];
   for (let startIndex = 0, total = 1; startIndex < total && startIndex < 6000; startIndex += 2000) {
     const data = await get(`https://services.nvd.nist.gov/rest/json/cves/2.0?pubStartDate=${start}&pubEndDate=${end}&resultsPerPage=2000&startIndex=${startIndex}`, { json: true, tries: 4 });
@@ -365,7 +371,8 @@ async function oktaAdvisories() {
   return rssItems(xml)
     .filter((it) => {
       const t = Date.parse(it.pubDate);
-      return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === DAY;
+      const d = new Date(t).toISOString().slice(0, 10);
+      return Number.isFinite(t) && (d === DAY || d === pacificDay(new Date(TO)));
     })
     .map((it) => ({
       color: "red",
@@ -418,7 +425,15 @@ function bottomLine(items) {
 }
 
 async function main() {
-  log(`Brief for ${DAY} (Pacific).`);
+  // Scheduled runs: several are queued between 7 and 9 AM Pacific (GitHub's clock is UTC, ignores daylight saving and
+  // often starts late). The first one at or after 8 AM builds the brief; the rest stop here.
+  if (env.SCHEDULED === "true") {
+    if (pacificHour(new Date(NOW)) < 8) return log("Before 8 AM Pacific; the next scheduled run builds the brief.");
+    const latest = await readJson("private/brief_latest");
+    if (latest?.date === DAY && latest.to && pacificHour(new Date(latest.to)) >= 8 && pacificDay(new Date(latest.to)) === pacificDay(new Date(NOW)))
+      return log("This morning's brief is already built.");
+  }
+  log(`Brief for ${DAY} (Pacific) plus overnight, until ${new Date(TO).toISOString()}.`);
   const sources = {};
   const all = [];
   const run = async (name, fn) => {
@@ -441,7 +456,7 @@ async function main() {
   await run("Okta advisories", oktaAdvisories);
 
   const { items, more } = pick(all);
-  const brief = { date: DAY, syncedAt: new Date().toISOString(), items, more, bottomLine: bottomLine(items), sources };
+  const brief = { date: DAY, from: new Date(FROM).toISOString(), to: new Date(TO).toISOString(), syncedAt: new Date().toISOString(), items, more, bottomLine: bottomLine(items), sources };
   for (const i of [...items, ...more]) i.emoji = COLORS[i.color];
 
   const hist = (await readJson("private/brief_hist")) || { days: {} };
