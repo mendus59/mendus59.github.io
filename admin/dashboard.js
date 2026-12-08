@@ -34,7 +34,7 @@ export const ENGINES = {
 
 const TYPES = {
   clock: { name: "Clock", size: "s", dims: [3, 4], make: () => ({ hour24: false }) },
-  weather: { name: "Weather", size: "s", dims: [5, 8], make: () => ({ place: "", lat: null, lon: null, units: "fahrenheit" }) },
+  weather: { name: "Weather", size: "s", dims: [5, 10], make: () => ({ place: "", lat: null, lon: null, units: "fahrenheit" }) },
   bookmarks: { name: "Bookmarks", size: "w", dims: [8, 5], make: () => ({ title: "Bookmarks", links: [] }) },
   notes: { name: "Notes", size: "s", dims: [4, 7], make: () => ({ title: "Notes", text: "" }) },
   tools: { name: "Private tools", size: "w", dims: [8, 6], make: () => ({}) },
@@ -451,8 +451,9 @@ const RENDER = {
     forecast(w)
       .then((d) => {
         const unit = w.units === "celsius" ? "C" : "F";
-        const days = d.daily.time.slice(0, 5).map(
-          (t, k) => `<li><span>${esc(new Date(t + "T12:00").toLocaleDateString([], { weekday: "short" }))}</span>
+        const alerts = weekAlerts(d, w);
+        const days = d.daily.time.slice(0, 7).map(
+          (t, k) => `<li class="wx-t${alerts.days[k]?.tier ?? 0}" title="${esc(alerts.days[k]?.title ?? "")}"><span>${esc(new Date(t + "T12:00").toLocaleDateString([], { weekday: "short" }))}</span>
             <span aria-hidden="true">${wxIcon(d.daily.weather_code[k])}</span>
             <span>${Math.round(d.daily.temperature_2m_max[k])}° <span class="muted">${Math.round(d.daily.temperature_2m_min[k])}°</span></span></li>`,
         );
@@ -477,7 +478,8 @@ const RENDER = {
             <span class="muted">${esc(wxText(d.current.weather_code))}<br>${esc(w.place)}</span>
           </div>
           ${hours.length ? `<ul class="wx-hours" aria-label="Hour by hour, next 24 hours">${hours.join("")}</ul>` : ""}
-          <ul class="wx-days">${days.join("")}</ul>`;
+          <ul class="wx-days" aria-label="Next 7 days, colored by weather alert level">${days.join("")}</ul>
+          ${alerts.html}`;
       })
       .catch(() => (body.innerHTML = `<p class="muted">Weather isn't available right now.</p>`));
   },
@@ -787,14 +789,184 @@ async function forecast(w) {
   const key = `${w.lat},${w.lon},${w.units}`;
   const hit = wxCache.get(key);
   if (hit && Date.now() - hit.at < 10 * 60e3) return hit.data;
+  // Temperatures come in the widget's unit; rain (mm), snow (cm) and gusts (km/h) stay metric for the alert rules.
   const res = await fetch(
     `https://api.open-meteo.com/v1/forecast?latitude=${w.lat}&longitude=${w.lon}&current=temperature_2m,weather_code` +
-      `&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=${w.units === "celsius" ? "celsius" : "fahrenheit"}&timezone=auto&forecast_days=5`,
+      `&hourly=temperature_2m,weather_code,precipitation_probability` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,snowfall_sum,wind_gusts_10m_max` +
+      `&temperature_unit=${w.units === "celsius" ? "celsius" : "fahrenheit"}&timezone=auto&forecast_days=7`,
   );
   if (!res.ok) throw new Error("weather");
   const data = await res.json();
+  // Extras for the 7-day alert summary. Each is optional: if one fails, the summary uses what it has.
+  const [nws, clim] = await Promise.all([nwsAlerts(w).catch(() => null), climatology(w).catch(() => null)]);
+  data.nws = nws;
+  data.clim = clim;
   wxCache.set(key, { at: Date.now(), data });
   return data;
+}
+
+// ---------- 7-day alert summary ----------
+// Tiers: 0 green (fine), 1 yellow (poor but most outdoor plans still work), 2 orange (bad but normal for
+// this place and time of year), 3 red (notably bad: unusual for here, or dangerous anywhere).
+// "Unusual for here" compares the forecast with the last 10 years of the same place within ±10 days of the
+// same date (Open-Meteo historical archive). Official NWS alerts (US only) can raise a day's tier.
+
+const TIER_NAMES = ["Good", "Minor", "Typical bad weather", "Notable or dangerous"];
+
+async function nwsAlerts(w) {
+  // US only. Other places just get no NWS alerts (the API answers 404).
+  const res = await fetch(`https://api.weather.gov/alerts/active?point=${(+w.lat).toFixed(4)},${(+w.lon).toFixed(4)}`, {
+    headers: { Accept: "application/geo+json" },
+  });
+  if (!res.ok) return null;
+  return ((await res.json()).features ?? []).map((f) => f.properties).filter((p) => p?.event && p.status !== "Test");
+}
+
+const CLIM_KEY = "wxClim:v1:";
+async function climatology(w) {
+  const key = `${CLIM_KEY}${(+w.lat).toFixed(2)},${(+w.lon).toFixed(2)}`;
+  try {
+    const c = JSON.parse(localStorage.getItem(key));
+    if (c && Date.now() - c.at < 30 * 864e5) return c;
+  } catch {}
+  // The archive trails real time by a few days, so end a week back. Ten years, metric units.
+  const end = new Date(Date.now() - 7 * 864e5);
+  const start = new Date(end);
+  start.setUTCFullYear(end.getUTCFullYear() - 10);
+  const ymd = (x) => x.toISOString().slice(0, 10);
+  const res = await fetch(
+    `https://archive-api.open-meteo.com/v1/archive?latitude=${w.lat}&longitude=${w.lon}&start_date=${ymd(start)}&end_date=${ymd(end)}` +
+      `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_gusts_10m_max&timezone=auto`,
+  );
+  if (!res.ok) throw new Error("climate");
+  const D = (await res.json()).daily;
+  // Bucket every past day by day of year, then take percentiles over a ±10-day window around each day.
+  const by = Array.from({ length: 366 }, () => []);
+  D.time.forEach((t, i) => by[doy(t)].push(i));
+  const pct = (vals, q) => {
+    const v = vals.filter((x) => x != null).sort((a, b) => a - b);
+    return v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))] : null;
+  };
+  const out = { at: Date.now(), hi: [], lo: [], rain: [], snow: [], gust: [] };
+  for (let d = 0; d < 366; d++) {
+    const idx = [];
+    for (let o = -10; o <= 10; o++) idx.push(...by[(d + o + 366) % 366]);
+    const col = (name) => idx.map((i) => D[name][i]);
+    const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
+    out.hi.push(r1(pct(col("temperature_2m_max"), 0.97)));
+    out.lo.push(r1(pct(col("temperature_2m_min"), 0.03)));
+    out.rain.push(r1(pct(col("precipitation_sum"), 0.97)));
+    out.snow.push(r1(pct(col("snowfall_sum"), 0.97)));
+    out.gust.push(r1(pct(col("wind_gusts_10m_max"), 0.97)));
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(out));
+  } catch {}
+  return out;
+}
+
+function doy(t) {
+  const [y, m, d] = t.split("-").map(Number);
+  return Math.min(365, Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5));
+}
+
+function weekAlerts(d, w) {
+  const D = d.daily;
+  const f = w.units !== "celsius";
+  const toC = (x) => (x == null ? null : f ? ((x - 32) * 5) / 9 : x);
+  const temp = (c) => `${Math.round(f ? (c * 9) / 5 + 32 : c)}°`;
+  const rain = (mm) => (f ? `${(mm / 25.4).toFixed(mm < 25 ? 2 : 1)} in` : `${Math.round(mm)} mm`);
+  const snow = (cm) => (f ? `${(cm / 2.54).toFixed(1)} in` : `${Math.round(cm)} cm`);
+  const wind = (kmh) => (f ? `${Math.round(kmh / 1.609)} mph` : `${Math.round(kmh)} km/h`);
+  const C = d.clim;
+  const offset = (d.utc_offset_seconds ?? 0) * 1000;
+
+  const days = D.time.slice(0, 7).map((t, k) => {
+    const n = doy(t);
+    const code = D.weather_code[k];
+    const hi = toC(D.temperature_2m_max[k]);
+    const lo = toC(D.temperature_2m_min[k]);
+    const feelsHi = toC(D.apparent_temperature_max?.[k]) ?? hi;
+    const feelsLo = toC(D.apparent_temperature_min?.[k]) ?? lo;
+    const pr = D.precipitation_sum?.[k] ?? 0;
+    const sn = D.snowfall_sum?.[k] ?? 0;
+    const gu = D.wind_gusts_10m_max?.[k] ?? 0;
+    const items = []; // [tier, text]
+    const add = (tier, text) => items.push([tier, text]);
+    // Over the local 97th percentile (or under the 3rd, for cold) for this time of year.
+    const over = (arr, v) => C?.[arr]?.[n] != null && v > C[arr][n];
+    const under = (arr, v) => C?.[arr]?.[n] != null && v < C[arr][n];
+    const odd = " (unusual for here)";
+
+    // Snow / ice
+    if (code === 66 || code === 67) add(3, "Freezing rain (icy, dangerous travel)");
+    if (sn >= 20) add(3, `Heavy snow ${snow(sn)}`);
+    else if (sn >= 2.5) add(over("snow", sn) ? 3 : 2, `Snow ${snow(sn)}${over("snow", sn) ? odd : ""}`);
+    else if (sn > 0.2 || [71, 77, 85].includes(code)) add(C && C.snow[n] === 0 ? 2 : 1, `Light snow${C && C.snow[n] === 0 ? odd : ""}`);
+    // Rain
+    if (pr >= 50) add(3, `Very heavy rain ${rain(pr)}`);
+    else if (pr >= 12 || [65, 82].includes(code)) add(over("rain", pr) ? 3 : 2, `Heavy rain ${rain(pr)}${over("rain", pr) ? odd : ""}`);
+    else if (pr >= 1 || (code >= 51 && code <= 63) || code === 80 || code === 81) {
+      if (sn < 0.2) add(1, `${code >= 51 && code <= 57 ? "Drizzle" : "Light rain"}${pr >= 1 ? ` ${rain(pr)}` : ""}`);
+    }
+    // Storms
+    if (code === 96 || code === 99) add(3, "Thunderstorms with hail");
+    else if (code === 95) add(2, "Thunderstorms");
+    // Wind
+    if (gu >= 90) add(3, `Damaging gusts ${wind(gu)}`);
+    else if (gu >= 60) add(over("gust", gu) ? 3 : 2, `Strong gusts ${wind(gu)}${over("gust", gu) ? odd : ""}`);
+    else if (gu >= 40) add(1, `Breezy, gusts ${wind(gu)}`);
+    // Heat
+    if (feelsHi >= 41) add(3, `Extreme heat, feels like ${temp(feelsHi)}`);
+    else if (hi >= 35 || feelsHi >= 38) add(over("hi", hi) ? 3 : 2, `Hot, ${temp(hi)}${over("hi", hi) ? odd : ""}`);
+    else if (hi >= 32 && over("hi", hi)) add(2, `Unusually hot, ${temp(hi)}`);
+    else if (hi >= 30) add(1, `Warm, ${temp(hi)}`);
+    // Cold
+    if (feelsLo <= -26) add(3, `Dangerous cold, feels like ${temp(feelsLo)}`);
+    else if (lo <= -12) add(under("lo", lo) ? 3 : 2, `Very cold, low ${temp(lo)}${under("lo", lo) ? odd : ""}`);
+    else if (lo <= 0 && under("lo", lo)) add(2, `Unusual freeze, low ${temp(lo)}`);
+    else if (lo <= -5) add(1, `Cold, low ${temp(lo)}`);
+    // Fog
+    if (code === 45 || code === 48) add(1, "Fog");
+
+    // Official alerts in effect at any time that day (location's local day).
+    const dayStart = Date.parse(t + "T00:00:00Z") - offset;
+    const dayEnd = dayStart + 864e5;
+    for (const a of d.nws ?? []) {
+      const from = Date.parse(a.onset ?? a.effective);
+      const to = Date.parse(a.ends ?? a.expires);
+      if (!(from < dayEnd && (isNaN(to) || to > dayStart))) continue;
+      const sure = ["Observed", "Likely"].includes(a.certainty);
+      const tier = ["Extreme", "Severe"].includes(a.severity) ? (sure ? 3 : 2) : a.severity === "Moderate" ? 2 : 1;
+      add(tier, `NWS: ${a.event}`);
+    }
+
+    const tier = items.reduce((m, [x]) => Math.max(m, x), 0);
+    const label = new Date(t + "T12:00").toLocaleDateString([], { weekday: "short" });
+    items.sort((a, b) => b[0] - a[0] || b[1].startsWith("NWS") - a[1].startsWith("NWS"));
+    const texts = [...new Set(items.map(([, x]) => x))];
+    return { tier, label, texts, title: `${TIER_NAMES[tier]}${texts.length ? `: ${texts.join(", ")}` : ""}` };
+  });
+
+  const bad = days.filter((x) => x.tier > 0);
+  const worst = days.reduce((m, x) => Math.max(m, x.tier), 0);
+  const head = [
+    "No poor weather in the next 7 days.",
+    "Nothing serious this week, just minor weather.",
+    "Some bad weather this week, typical for here.",
+    "Heads up: notable or dangerous weather this week.",
+  ][worst];
+  const lines = bad
+    .map((x) => `<li class="wx-t${x.tier}"><b>${esc(x.label)}</b> ${esc(x.texts.slice(0, 4).join(", "))}</li>`)
+    .join("");
+  const html = `
+    <div class="wx-alerts wx-t${worst}" role="status">
+      <p class="wx-alert-head">${esc(head)}</p>
+      ${lines ? `<ul>${lines}</ul>` : ""}
+      ${C ? "" : `<p class="muted wx-alert-note">Local normals didn't load, so "unusual for here" isn't checked.</p>`}
+    </div>`;
+  return { days, html };
 }
 
 function wxText(c) {
