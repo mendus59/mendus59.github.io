@@ -834,12 +834,12 @@
     "links": [
       {
         "label": "Open Nominated",
-        "url": "https://patmendus.com/academy_award_tracker/",
+        "url": "https://patmendus.com/Nominated/",
         "primary": true
       },
       {
         "label": "Source",
-        "url": "https://github.com/mendus59/academy_award_tracker"
+        "url": "https://github.com/mendus59/Nominated"
       }
     ],
     "screenshot": "assets/screenshots/nominated.jpg"
