@@ -20,6 +20,7 @@
 import { readFile, writeFile, appendFile, access } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseSummary, plain } from "./sync-summaries.mjs";
+import { liveUrl } from "./sync-cards.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const DATA_PATH = new URL("data/projects.json", ROOT);
@@ -189,9 +190,7 @@ async function buildCard(repo, taken) {
   if (Array.isArray(workflows) && workflows.length) add("GitHub Actions");
   const stack = langs.slice(0, 5);
 
-  const homepage = /^https?:\/\//i.test(repo.homepage ?? "") ? repo.homepage.trim() : "";
-  const pagesUrl = repo.has_pages ? `${PAGES_ORIGIN}/${repo.name}/` : "";
-  const live = homepage || pagesUrl;
+  const live = liveUrl({ homepage: repo.homepage, owner: repo.owner.login, name: repo.name, hasPages: repo.has_pages, origin: PAGES_ORIGIN });
   const source = { label: "Source", url: repo.html_url };
   const links = live ? [{ label: `Open ${name}`, url: live, primary: true }, source] : [{ ...source, primary: true }];
 
