@@ -1,11 +1,17 @@
 # Daily IAM news brief (dashboard widget on /admin/): free news feeds plus keyword rules, no AI. Writes owner-only
-# Firestore docs private/brief_latest and private/brief_hist. Runs every morning and when the widget's "Run now"
-# starts it; pass a date to rebuild an older day. See scripts/brief/sync.mjs.
+# Firestore docs private/brief_latest and private/brief_hist. Runs every morning at 8 AM Pacific (yesterday's news plus
+# overnight) and when the widget's "Run now" starts it; pass a date to rebuild an older day. See scripts/brief/sync.mjs.
 name: Daily brief
 
 on:
   schedule:
-    - cron: "23 13 * * *" # about 5:23 AM Pacific (6:23 in summer), after the previous day has ended
+    # Cron is UTC. These cover 8:04 and 8:34 AM Pacific in both winter (PST) and summer (PDT); runs before 8 AM
+    # Pacific, and runs after the brief is already built, stop at once. The 8:34 run is a backup in case GitHub drops
+    # or delays the first, so the brief is ready before 9.
+    - cron: "4 15 * * *"
+    - cron: "34 15 * * *"
+    - cron: "4 16 * * *"
+    - cron: "34 16 * * *"
   workflow_dispatch:
     inputs:
       date:
@@ -37,3 +43,4 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           BRIEF_DATE: ${{ inputs.date }}
+          SCHEDULED: ${{ github.event_name == 'schedule' }}

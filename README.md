@@ -248,13 +248,13 @@ app visits, GitHub repo traffic, commits, forks, stars, release downloads and Fi
 
 ## Daily brief
 
-The dashboard's **Daily brief** widget shows yesterday's (Pacific) news that could affect an IAM / Okta integrations
+The dashboard's **Daily brief** widget shows yesterday's (Pacific) and overnight news that could affect an IAM / Okta integrations
 role at Disney: job cuts, leadership, strategy and workforce news at Disney; Okta incidents, advisories and product
 news; identity/SSO vulnerabilities and attacks; security incidents at Disney brands; and IAM vendor news. It costs
 nothing to run and uses no AI.
 
 - **Sync**: [`brief-sync.yml`](.github/workflows/brief-sync.yml) runs [`scripts/brief/sync.mjs`](scripts/brief/sync.mjs)
-  every morning and when the widget's **Run now** starts it (Actions → Daily brief → Run workflow also takes a date to
+  every morning at 8 AM Pacific (with a backup run at 8:34, so it's ready by 9) and when the widget's **Run now** starts it (Actions → Daily brief → Run workflow also takes a date to
   rebuild an older day). Sources: Google News RSS searches, CISA's Known Exploited Vulnerabilities catalog, NVD
   (identity-related CVEs, CVSS 7+) and Okta's security advisories feed.
 - **Scoring**: keyword rules in the script give each item a color (🟢 good, 🟡 possibly concerning, 🔴 pay attention,
