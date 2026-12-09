@@ -7,7 +7,8 @@ on:
   schedule:
     # Cron is UTC. These cover 8:04 and 8:34 AM Pacific in both winter (PST) and summer (PDT); runs before 8 AM
     # Pacific, and runs after the brief is already built, stop at once. The 8:34 run is a backup in case GitHub drops
-    # or delays the first, so the brief is ready before 9.
+    # or delays the first, so the brief is ready before 9. GitHub has been running this repo's schedules hours late or
+    # not at all, so the dashboard widget also starts this workflow when it opens after 8 AM and the brief is missing.
     - cron: "4 15 * * *"
     - cron: "34 15 * * *"
     - cron: "4 16 * * *"
