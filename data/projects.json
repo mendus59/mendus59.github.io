@@ -814,8 +814,8 @@
     "tagline": "Track every Academy Award–nominated film you've seen.",
     "description": [
       "All 5,264 nominated films and 10,876 nominations since the 1st Academy Awards, with filters by person, category, genre and year.",
-      "Mark films seen, rate and review them, and save a default search.",
-      "See your progress through each award category's winners, with a shortcut to the ones you've missed.",
+      "Mark films seen, rate and review them, keep a want-to-see list, and see your progress through each award category's winners.",
+      "Start an Oscar watch party pool that anyone can join by link, pick each category's winner, and watch scores update live on Oscar night, or replay any past year.",
       "Import your watched films, ratings and reviews from a Letterboxd export, and download a CSV to import back into Letterboxd.",
       "Add friends to compare lists and find a film neither of you has seen.",
       "Install it as an app on your phone or computer, and browse every film offline."
@@ -1299,8 +1299,8 @@
     "category": "money",
     "tagline": "A daily, rules-based Buy, Hold or Sell read on 12 investment categories, built from public Federal Reserve data.",
     "description": [
-      "Scores US and international stocks, Treasuries, TIPS, corporate and high-yield bonds, REITs, commodities, gold, cash, Bitcoin and housing.",
-      "Each score comes from 3 to 5 transparent factors, and a Why? link under every signal shows them.",
+      "Scores US and international stocks, bonds, TIPS, REITs, commodities, gold, cash, crypto (Bitcoin and Ethereum) and housing, with a Why? link showing each factor.",
+      "A recession warning from six classic leading indicators, with how early they flashed before the 2001, 2008 and 2020 recessions.",
       "Suggested allocations for conservative, moderate and aggressive risk profiles that shift with the signals.",
       "A backtest of the rules since 1991 and a month-by-month signal history since 2010.",
       "Look up any US ZIP code for local home values, rents, income and a buy-or-rent read, and find nearby ZIPs that score Buy.",
