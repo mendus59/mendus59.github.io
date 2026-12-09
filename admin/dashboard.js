@@ -673,6 +673,7 @@ async function renderBrief(body) {
       body.innerHTML = `<p class="error">${esc(err?.message || err)}</p>`;
       return;
     }
+    if (briefIsStale()) return runBrief(body, "Today's brief hadn't been built yet, so it's being built now. This takes about a minute…");
   }
   const days = brief.hist ? Object.keys(brief.hist.days).sort() : [];
   const day = brief.day ?? brief.latest?.date ?? null;
@@ -726,9 +727,24 @@ async function moveBrief(body, b, dir) {
   renderBrief(body);
 }
 
-async function runBrief(body) {
+// GitHub runs scheduled workflows hours late or skips them on busy days, so when the dashboard opens after 8 AM Pacific
+// and the newest brief isn't yesterday's, it starts the workflow itself (at most once every 20 minutes per browser).
+const pacificYmd = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+function briefIsStale() {
+  const now = new Date();
+  const hour = +new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(now);
+  if (hour < 8 || brief.running) return false;
+  const yesterday = pacificYmd(new Date(now.getTime() - 24 * 3600e3));
+  if (brief.latest?.date && brief.latest.date >= yesterday) return false;
+  const key = "brief-autorun";
+  if (now.getTime() - (+localStorage.getItem(key) || 0) < 20 * 60e3) return false;
+  localStorage.setItem(key, String(now.getTime()));
+  return true;
+}
+
+async function runBrief(body, startMsg) {
   brief.running = true;
-  brief.msg = "Starting the Daily brief workflow…";
+  brief.msg = startMsg || "Starting the Daily brief workflow…";
   renderBrief(body);
   try {
     const token = (await owner.readDoc("private", "github"))?.token;
@@ -741,7 +757,7 @@ async function runBrief(body) {
     });
     if (res.status === 403 || res.status === 404) throw new Error("Your GitHub token can't start workflows. Give it Actions: Read and write for this repository.");
     if (!res.ok) throw new Error(`GitHub said ${res.status}.`);
-    brief.msg = "Running. This takes about a minute…";
+    brief.msg = startMsg || "Running. This takes about a minute…";
     renderBrief(body);
     for (let k = 0; k < 24; k++) {
       await new Promise((r) => setTimeout(r, 10000));
