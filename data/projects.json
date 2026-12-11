@@ -1300,11 +1300,11 @@
     "tagline": "A daily, rules-based Buy, Hold or Sell read on 12 investment categories, built from public Federal Reserve data.",
     "description": [
       "Scores US and international stocks, bonds, TIPS, REITs, commodities, gold, cash, crypto (Bitcoin and Ethereum) and housing, with a Why? link showing each factor.",
-      "A recession warning from six classic leading indicators, with how early they flashed before the 2001, 2008 and 2020 recessions.",
+      "A daily market tracker flags unusual jumps or drops against the past week and month, with news headlines that may explain them.",
+      "Recession and bubble warnings (stocks, housing, crypto) from classic signs, replayed against past recessions and the 2000, 2006, 2017 and 2021 crashes.",
       "Suggested allocations for conservative, moderate and aggressive risk profiles that shift with the signals.",
       "Backtests of the rules since 1991, a Bitcoin and Ethereum backtest, a $100-a-day buy-only plan since 2007, and a monthly signal history.",
-      "Look up any US ZIP code for local home values, rents, income and a buy-or-rent read, and find nearby ZIPs that score Buy.",
-      "Borrowing guidance for common loan types, plus a refinance check against your own mortgage rate."
+      "Look up any US ZIP code for a local buy-or-rent read and nearby Buy ZIPs, plus borrowing and refinance guidance."
     ],
     "icon": "assets/icons/investing-barometer.svg",
     "skills": [
