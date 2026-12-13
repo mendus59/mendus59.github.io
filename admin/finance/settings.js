@@ -84,6 +84,8 @@ export function renderSettings(root, ctx) {
       <label>Make up a shortfall over<select name="spread">${[1, 3, 6].map((n) => `<option value="${n}"${+cfg.spread === n ? " selected" : ""}>${n === 1 ? "1 month" : `${n} months`}</option>`).join("")}</select></label>
       <label>Average expenses from<select name="avgFrom">${monthOpts(cfg.avgFrom, "Last 4 complete months")}</select></label>
       <label>through<select name="avgTo">${monthOpts(cfg.avgTo, "Last 4 complete months")}</select></label>
+      <label class="check"><input name="contractTax" type="checkbox"${cfg.contractTax !== false ? " checked" : ""}> Add tax on contract pay to the target<small class="muted">Self-employment tax plus your bracket from the Taxes tab, so the target is what to bill, not what you keep.</small></label>
+      <label class="check"><input name="extraToJoint" type="checkbox"${cfg.extraToJoint ? " checked" : ""}> Count extra joint contributions as personal costs<small class="muted">Off: only what you owe joint (and catch-up on missed months) counts; anything above it is savings moved to joint.</small></label>
     </div>
     <label>One-off charges to leave out of the projection<small class="muted">One per line: month, then text from the charge. Example: 2026-10, Car dealer</small>
       <textarea name="oneOffs" rows="3" spellcheck="false">${esc(cfg.oneOffs.map((o) => `${o.month}, ${o.match}`).join("\n"))}</textarea></label>
@@ -229,6 +231,8 @@ export function renderSettings(root, ctx) {
       ledgerStart: f.get("ledgerStart"),
       carrySince: f.get("carrySince"),
       spread: num("spread", 1),
+      contractTax: f.get("contractTax") === "on",
+      extraToJoint: f.get("extraToJoint") === "on",
       avgFrom: f.get("avgFrom"),
       avgTo: f.get("avgTo"),
       oneOffs: f
