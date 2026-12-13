@@ -283,12 +283,12 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   avgKeys = avgKeys.filter((k) => ledgerKeys.includes(k));
   if (!avgKeys.length) avgKeys = ledgerKeys.slice(-4);
 
-  // ---- categories (personal spending) ----
+  // ---- categories (household spending: personal + joint) ----
   const curCatKey = ledgerKeys.at(-1) && ledgerKeys.at(-1) >= curKey ? ledgerKeys.at(-1) : curKey;
   const catMap = new Map();
   const oneOffTotal = new Map();
   const oneOffNotes = [];
-  for (const t of persSpend) {
+  for (const t of [...persSpend, ...jointSpend]) {
     const k = t.d.slice(0, 7);
     if (!avgKeys.includes(k) && k !== curCatKey) continue;
     const c = pretty(t.c1);
@@ -831,6 +831,9 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       pay: planPay,
       other: planKey === curKey ? r2(othM.get(curKey) || 0) : 0,
       toJoint: owed,
+      // The partner's contributions expected in the target month: what they owe, or more if they've already paid more.
+      partner: r2(Math.max(owed, sum(partnerIn.filter((x) => attr(x.d) === planKey && isContribution(x)).map((x) => x.amt)))),
+      jointOther: planKey === curKey ? r2(jIncM.get(curKey) || 0) : 0,
       contract: r2(conM.get(planKey) || 0), // contract checks already deposited in the target month
       current: planKey === curKey,
       note: `Average: ${avgLabel} monthly average. Category projection: each category's ${avgLabel} average${oneOffNotes.length ? ", leaving out the one-offs listed under the category table" : ""}. ${N.employer} pay: ${planReceived ? `${money(planReceived)} received plus ` : ""}${paydaysIn(planKey, today)} more paycheck${paydaysIn(planKey, today) === 1 ? "" : "s"} of ${money(paycheck)}.${planKey === curKey ? "" : " Other income isn't counted ahead of time."}`,
@@ -840,7 +843,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       current: label(curCatKey),
       sub: `${longMonth(curCatKey)} so far, against the ${avgLabel} average and the projection.`,
       rows: catRows,
-      notes: [...oneOffNotes, "Personal accounts only. Transfers between accounts and credit card payments are left out; loan payments count."],
+      notes: [...oneOffNotes, "Personal and joint accounts together. Transfers between accounts (including yours to joint) and credit card payments are left out; loan payments count."],
     },
     accounts: {
       joint: bankList("joint"),
@@ -889,15 +892,13 @@ function rulesText(cfg, avgLabel) {
   const amt = (n) => money(+n || 0);
   return [
     "Numbers come from your linked banks through Plaid, synced every morning and whenever you press Sync now. All rules below are yours to change in Settings.",
-    `Personal ledger: ${N.employer} pay, contract checks and other personal income, against personal spending plus your joint contribution. This drives the contract target.`,
+    `Household ledger (drives the contract target): money coming in from ${N.employer} pay, ${N.partner}'s money into joint and other income, against every personal and joint expense. Your transfers to joint cancel out, so only real spending counts. What's left uncovered is the contract work.`,
+    `Personal ledger (for reference): ${N.employer} pay, contract checks and other personal income, against personal spending plus your joint contribution.`,
     `Contract checks are deposits matching "${cfg.contractMatch}"${cfg.contractMultiple ? ` that are whole multiples of ${amt(cfg.rate)}` : ""}. Other deposits like that, and income such as dividends and interest, count as other personal income. Deposits under ${amt(cfg.minOther)} are left out.`,
     `Joint ledger: both contributions, everything from ${N.partnerShort.toLowerCase()} account net of transfers back, and joint income, against joint spending.`,
     `Each of you owes ${amt(cfg.owed)} every month, no matter what surplus came before. A payment first covers any past shortage, then the current month; anything left is extra. A payment on day ${cfg.cutoffDay} or later counts toward the following month.`,
     "Personal ledger: a shortfall must be made up, and a good month's surplus goes to emergency funds instead of covering later shortfalls. Joint ledger: surplus and shortfall net against each other as a running total.",
-    cfg.extraToJoint
-      ? "Everything you move to joint counts as a personal cost, including extra above what you owe."
-      : `Only what you owe joint counts as a personal cost (${amt(cfg.owed)} a month, plus catching up a month you paid short). Extra above that is savings moved to joint, so it doesn't create a shortfall.`,
-    "The target uses the category projection (the average without one-offs). An expected surplus from your pay first goes toward the catch-up. Contract checks already deposited in the target month come off what's left to bill.",
+    `The target uses the category projection (the average without one-offs) of household spending, against expected ${N.employer} pay, ${N.partner}'s ${amt(cfg.owed)} contribution (more if already paid) and other income received so far. A household shortfall in past months must be made up; a surplus first goes toward it and the rest is savings. Contract checks already deposited in the target month come off what's left to bill.`,
     cfg.contractTax === false
       ? "The target is what you keep; tax on contract pay isn't added."
       : `The target includes tax on contract pay: 15.3% self-employment tax on 92.35% of it plus your ${cfg.taxRate ?? 24}% bracket (set on the Taxes tab), so it's what to bill. Past months in the ledger count contract checks as deposited; tax you pay later shows up as spending when it's paid.`,
