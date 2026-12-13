@@ -107,12 +107,20 @@ function compute(s, sinceIdx, spread) {
   };
   const persAvg = avgOf(s.personal, "spend");
   const jointAvg = avgOf(s.joint, "spend");
+  const you = settle(s.contributions?.you || [], owedMonthly);
+  const partner = settle(s.contributions?.partner || [], owedMonthly);
+
+  // What your joint transfers cost the personal ledger: what you owed (and catch-up on short months). Anything
+  // above that is savings moved to joint, unless Settings says to count it.
+  const extraBy = new Map(you.rows.map((r) => [r.m, r.extraM || 0]));
+  const counted = (r) => (s.extraToJoint || !owedMonthly ? r.toJoint : Math.max(0, r.toJoint - (extraBy.get(r.m) || 0)));
 
   // Personal ledger: a shortfall must be made up; a surplus goes to emergency funds.
   let owed = 0,
     sur = 0;
   const personal = s.personal.map((r, i) => {
-    const net = r.pay + r.contract + r.other - r.spend - r.toJoint;
+    const toJoint = counted(r);
+    const net = r.pay + r.contract + r.other - r.spend - toJoint;
     const active = sinceIdx !== null && i >= sinceIdx;
     if (active) {
       if (net < 0) owed += -net;
@@ -122,7 +130,7 @@ function compute(s, sinceIdx, spread) {
         sur += net - c;
       }
     }
-    return { ...r, net, active, owedAfter: owed };
+    return { ...r, toJointAll: r.toJoint, toJoint, net, active, owedAfter: owed };
   });
 
   // Joint ledger: surplus and shortfall net as a running total.
@@ -138,23 +146,31 @@ function compute(s, sinceIdx, spread) {
     const n = c.m.length || 1;
     return { ...c, avg: sum(c.m) / n, proj: (sum(c.m) - (c.oneOff || 0)) / n };
   });
-  const projTotal = sum(cats.map((c) => c.proj));
+  const projTotal = cats.length ? sum(cats.map((c) => c.proj)) : persAvg;
 
+  // Target: next month's gap plus the catch-up. An expected surplus from pay goes toward the catch-up first.
+  // Contract pay is taxed, so the amount to bill is grossed up; checks already deposited this month come off it.
   const due = owed / spread;
   const nx = s.next;
-  const mGap = persAvg + nx.toJoint - nx.pay - nx.other;
-  const pGap = projTotal + nx.toJoint - nx.pay - nx.other;
-  const mAmt = Math.max(0, mGap) + due;
-  const pAmt = Math.max(0, pGap) + due;
+  const tax = Math.min(0.9, Math.max(0, +s.contractTax || 0));
+  const got = nx.current ? +nx.contract || 0 : 0;
+  const plan = (spend) => {
+    const gap = spend + nx.toJoint - nx.pay - nx.other;
+    const keep = Math.max(0, gap + due); // what contract work must leave you with
+    const bill = keep / (1 - tax); // what to bill for it, before tax
+    return { gap, keep, bill, tax: bill - keep, left: Math.max(0, bill - got) };
+  };
+  const m = plan(persAvg),
+    p = plan(projTotal);
 
   const jCash = sum(s.accounts.joint.map((a) => a.balance));
   const pCash = sum(s.accounts.personal.map((a) => a.balance));
 
   return {
-    hrs, persAvg, jointAvg, personal, joint, owed, sur, run, cats, projTotal, due, mGap, pGap, mAmt, pAmt, jCash, pCash,
+    hrs, persAvg, jointAvg, personal, joint, owed, sur, run, cats, projTotal, due, m, p, got, tax, jCash, pCash,
     persCost: persAvg + owedMonthly,
-    you: settle(s.contributions?.you || [], owedMonthly),
-    partner: settle(s.contributions?.partner || [], owedMonthly),
+    you,
+    partner,
   };
 }
 
@@ -201,18 +217,29 @@ function render() {
 
   drawUnusual(s);
 
-  // Target
+  // Target: the projection (average without one-offs) leads; the plain average is the second column.
+  const pct = Math.round(c.tax * 1000) / 10;
+  const P = c.p,
+    M = c.m;
   $("targetTitle").textContent = `Contract work target · ${s.next.label}`;
-  $("targetAmt").textContent = money(c.mAmt);
-  $("targetSub").textContent = `${c.hrs(c.mAmt)} hours at $${s.rate}/h on the average · ${money(c.pAmt)} (${c.hrs(c.pAmt)} h) on the category projection · includes ${money(c.due)} catch-up`;
+  $("targetAmt").textContent = money(P.left);
+  $("targetSub").textContent =
+    `${c.hrs(P.left)} hours at $${s.rate}/h${c.got ? ` still to bill (${money(c.got)} already deposited this month)` : ""}` +
+    `${c.tax && P.tax ? ` · includes ${money(P.tax)} for tax` : ""}${c.due ? ` · includes ${money(c.due)} catch-up` : ""}` +
+    ` · ${money(M.left)} (${c.hrs(M.left)} h) on the plain average`;
+  const both = (f) => cell(f(P)) + cell(f(M));
   $("nextTbl").innerHTML =
-    head(["", "Average", "Projection"]) +
-    `<tr><td>Personal expenses</td>${cell(money(c.persAvg))}${cell(money(c.projTotal))}</tr>` +
+    head(["", "Projection", "Average"]) +
+    `<tr><td>Personal expenses</td>${cell(money(c.projTotal))}${cell(money(c.persAvg))}</tr>` +
     `<tr><td>Your joint contribution</td>${cell(money(s.next.toJoint))}${cell(money(s.next.toJoint))}</tr>` +
     `<tr><td>${esc(N.employer)} pay</td>${cell(money(-s.next.pay))}${cell(money(-s.next.pay))}</tr>` +
     `<tr><td>Other income</td>${cell(money(-s.next.other))}${cell(money(-s.next.other))}</tr>` +
-    `<tr class="tot"><td>Gap to cover</td>${cell(money(c.mGap))}${cell(money(c.pGap))}</tr>` +
-    `<tr class="tot"><td>Contract work</td>${cell(`${money(c.mAmt)}<br><span class="muted">${c.hrs(c.mAmt)} h</span>`)}${cell(`${money(c.pAmt)}<br><span class="muted">${c.hrs(c.pAmt)} h</span>`)}</tr>`;
+    `<tr class="tot"><td>Gap to cover (negative is a surplus)</td>${both((x) => money(x.gap))}</tr>` +
+    (c.due ? `<tr><td>Catch-up</td>${cell(money(c.due))}${cell(money(c.due))}</tr>` : "") +
+    `<tr><td>Contract work must leave you</td>${both((x) => money(x.keep))}</tr>` +
+    (c.tax ? `<tr><td>Tax on it (${pct}%)</td>${both((x) => money(x.tax))}</tr>` : "") +
+    (c.got ? `<tr><td>Already deposited</td>${cell(money(-c.got))}${cell(money(-c.got))}</tr>` : "") +
+    `<tr class="tot"><td>${c.got ? "Still to bill" : "Contract work to bill"}</td>${both((x) => `${money(x.left)}<br><span class="muted">${c.hrs(x.left)} h</span>`)}</tr>`;
   $("nextNote").textContent = s.next.note || "";
   $("cAmt").textContent = money(c.due);
   $("cHrs").textContent = `${c.hrs(c.due)} h at $${s.rate}/h`;
@@ -308,7 +335,7 @@ function render() {
     c.personal
       .map(
         (r) =>
-          `<tr><td>${esc(r.m)}</td>${cell(money(r.pay))}${cell(money(r.contract))}${cell(money(r.other))}${cell(money(-r.spend))}${cell(money(-r.toJoint))}${cell(signed(r.net), r.net < 0 ? "neg" : "pos")}${cell(r.active ? money(r.owedAfter) : "—")}</tr>`,
+          `<tr><td>${esc(r.m)}</td>${cell(money(r.pay))}${cell(money(r.contract))}${cell(money(r.other))}${cell(money(-r.spend))}${cell(money(-r.toJoint) + (r.toJointAll - r.toJoint > 0.005 ? `<br><span class="muted">+${money(r.toJointAll - r.toJoint)} extra, not counted</span>` : ""))}${cell(signed(r.net), r.net < 0 ? "neg" : "pos")}${cell(r.active ? money(r.owedAfter) : "—")}</tr>`,
       )
       .join("");
   $("jLedger").innerHTML =

@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG = {
   ledgerStart: "", // YYYY-MM; blank: the first month with data
   carrySince: "", // YYYY-MM, "none", or blank (= ledger start)
   spread: 1, // months to make up a shortfall over
+  contractTax: true, // gross the target up for self-employment + income tax (bracket = taxRate)
+  extraToJoint: false, // count joint contributions above what's owed as personal costs
   avgFrom: "", // YYYY-MM; blank with avgTo blank: the last 4 complete months
   avgTo: "",
   oneOffs: [], // [{ month: "YYYY-MM", match: "text" }] left out of the category projection
@@ -313,7 +315,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     let n = 0;
     while (d <= end) {
       const dk = d.toISOString().slice(0, 10);
-      if (dk.slice(0, 7) === key && dk > lastPay.d && (!after || dk > after)) n++;
+      if (dk.slice(0, 7) === key && dk > lastPay.d && (!after || dk >= after)) n++; // a payday today that hasn't landed still counts
       d = new Date(d.getTime() + step * 864e5);
     }
     return n;
@@ -819,6 +821,9 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     avgMonths: avgKeys.map(label),
     carrySince: carryKey === "none" ? "none" : label(carryKey),
     spread: +cfg.spread || 1,
+    // Tax on contract pay: 15.3% self-employment tax on 92.35% of it, plus the income tax bracket (Taxes tab).
+    contractTax: cfg.contractTax === false ? 0 : Math.round((0.9235 * 0.153 + (cfg.taxRate === undefined || cfg.taxRate === "" || cfg.taxRate === null ? 24 : +cfg.taxRate) / 100) * 1e4) / 1e4,
+    extraToJoint: !!cfg.extraToJoint,
     personal,
     joint,
     next: {
@@ -826,6 +831,8 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       pay: planPay,
       other: planKey === curKey ? r2(othM.get(curKey) || 0) : 0,
       toJoint: owed,
+      contract: r2(conM.get(planKey) || 0), // contract checks already deposited in the target month
+      current: planKey === curKey,
       note: `Average: ${avgLabel} monthly average. Category projection: each category's ${avgLabel} average${oneOffNotes.length ? ", leaving out the one-offs listed under the category table" : ""}. ${N.employer} pay: ${planReceived ? `${money(planReceived)} received plus ` : ""}${paydaysIn(planKey, today)} more paycheck${paydaysIn(planKey, today) === 1 ? "" : "s"} of ${money(paycheck)}.${planKey === curKey ? "" : " Other income isn't counted ahead of time."}`,
     },
     categories: {
@@ -887,6 +894,13 @@ function rulesText(cfg, avgLabel) {
     `Joint ledger: both contributions, everything from ${N.partnerShort.toLowerCase()} account net of transfers back, and joint income, against joint spending.`,
     `Each of you owes ${amt(cfg.owed)} every month, no matter what surplus came before. A payment first covers any past shortage, then the current month; anything left is extra. A payment on day ${cfg.cutoffDay} or later counts toward the following month.`,
     "Personal ledger: a shortfall must be made up, and a good month's surplus goes to emergency funds instead of covering later shortfalls. Joint ledger: surplus and shortfall net against each other as a running total.",
+    cfg.extraToJoint
+      ? "Everything you move to joint counts as a personal cost, including extra above what you owe."
+      : `Only what you owe joint counts as a personal cost (${amt(cfg.owed)} a month, plus catching up a month you paid short). Extra above that is savings moved to joint, so it doesn't create a shortfall.`,
+    "The target uses the category projection (the average without one-offs). An expected surplus from your pay first goes toward the catch-up. Contract checks already deposited in the target month come off what's left to bill.",
+    cfg.contractTax === false
+      ? "The target is what you keep; tax on contract pay isn't added."
+      : `The target includes tax on contract pay: 15.3% self-employment tax on 92.35% of it plus your ${cfg.taxRate ?? 24}% bracket (set on the Taxes tab), so it's what to bill. Past months in the ledger count contract checks as deposited; tax you pay later shows up as spending when it's paid.`,
     `Expected expenses use the ${avgLabel} average. Spending leaves out ${cfg.notSpending.map((c) => pretty(c).toLowerCase()).join(", ")}; loan payments count in full. Savings and investment accounts are tracked as savings, not expenses. Hours round up at ${amt(cfg.rate)}/h.`,
     `From day ${cfg.planNextFromDay} of a month, the target is for the next month.`,
   ];
