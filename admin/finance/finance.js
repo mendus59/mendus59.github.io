@@ -157,8 +157,9 @@ function compute(s, sinceIdx, spread) {
   const plan = (spend) => {
     const gap = spend + nx.toJoint - nx.pay - nx.other;
     const keep = Math.max(0, gap + due); // what contract work must leave you with
+    const fromSurplus = Math.min(due, Math.max(0, -gap)); // catch-up that next month's pay surplus covers
     const bill = keep / (1 - tax); // what to bill for it, before tax
-    return { gap, keep, bill, tax: bill - keep, left: Math.max(0, bill - got) };
+    return { gap, keep, fromSurplus, catchUp: due - fromSurplus, bill, tax: bill - keep, left: Math.max(0, bill - got) };
   };
   const m = plan(persAvg),
     p = plan(projTotal);
@@ -225,7 +226,8 @@ function render() {
   $("targetAmt").textContent = money(P.left);
   $("targetSub").textContent =
     `${c.hrs(P.left)} hours at $${s.rate}/h${c.got ? ` still to bill (${money(c.got)} already deposited this month)` : ""}` +
-    `${c.tax && P.tax ? ` · includes ${money(P.tax)} for tax` : ""}${c.due ? ` · includes ${money(c.due)} catch-up` : ""}` +
+    (P.gap < 0 ? ` · pay covers ${s.next.label.split(" ")[0]} with ${money(-P.gap)} to spare${c.due ? `, which goes to the catch-up first` : ""}` : "") +
+    `${c.tax && P.tax ? ` · includes ${money(P.tax)} for tax` : ""}${P.catchUp > 0.005 ? ` · includes ${money(P.catchUp)} catch-up` : ""}` +
     ` · ${money(M.left)} (${c.hrs(M.left)} h) on the plain average`;
   const both = (f) => cell(f(P)) + cell(f(M));
   $("nextTbl").innerHTML =
@@ -236,17 +238,21 @@ function render() {
     `<tr><td>Other income</td>${cell(money(-s.next.other))}${cell(money(-s.next.other))}</tr>` +
     `<tr class="tot"><td>Gap to cover (negative is a surplus)</td>${both((x) => money(x.gap))}</tr>` +
     (c.due ? `<tr><td>Catch-up</td>${cell(money(c.due))}${cell(money(c.due))}</tr>` : "") +
+    (c.due && (P.fromSurplus || M.fromSurplus) ? `<tr><td>Catch-up covered by the pay surplus</td>${both((x) => money(-x.fromSurplus))}</tr>` : "") +
     `<tr><td>Contract work must leave you</td>${both((x) => money(x.keep))}</tr>` +
     (c.tax ? `<tr><td>Tax on it (${pct}%)</td>${both((x) => money(x.tax))}</tr>` : "") +
     (c.got ? `<tr><td>Already deposited</td>${cell(money(-c.got))}${cell(money(-c.got))}</tr>` : "") +
     `<tr class="tot"><td>${c.got ? "Still to bill" : "Contract work to bill"}</td>${both((x) => `${money(x.left)}<br><span class="muted">${c.hrs(x.left)} h</span>`)}</tr>`;
   $("nextNote").textContent = s.next.note || "";
-  $("cAmt").textContent = money(c.due);
-  $("cHrs").textContent = `${c.hrs(c.due)} h at $${s.rate}/h`;
+  // Catch-up: what's due this month, less what next month's pay surplus covers (projection column).
+  $("cAmt").textContent = money(P.catchUp);
+  $("cHrs").textContent = P.catchUp > 0.005 ? `from contract work · ${c.hrs(P.catchUp / (1 - c.tax))} h at $${s.rate}/h before tax` : c.due ? "covered by your pay surplus" : "nothing to make up";
   $("catchTbl").innerHTML = rowsFor([
     ["Past personal shortfall", money(c.owed)],
     ["Spread over", spread === 1 ? "1 month" : `${spread} months`],
-    ["Due this month", money(c.due), "tot"],
+    ["Due this month", money(c.due)],
+    ...(P.fromSurplus ? [["Covered by the pay surplus", money(-P.fromSurplus)]] : []),
+    ["From contract work", money(P.catchUp), "tot"],
     ["Left for later months", money(c.owed - c.due)],
   ]);
 
