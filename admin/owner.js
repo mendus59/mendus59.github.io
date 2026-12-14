@@ -68,3 +68,11 @@ export function forgetAccessToken(key) {
     sessionStorage.removeItem(key);
   } catch {}
 }
+
+// Ids of the documents in `col` whose id starts with `prefix` (a range query on the id, so only those are read).
+export async function listDocs(col, prefix) {
+  const { fs, db } = fb;
+  const q = fs.query(fs.collection(db, col), fs.where(fs.documentId(), ">=", prefix), fs.where(fs.documentId(), "<", prefix + ""));
+  const snap = await fs.getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+}
