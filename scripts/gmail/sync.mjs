@@ -12,6 +12,9 @@
 import { createSign } from "node:crypto";
 import { parseReceipt, parseNotice, RECEIPT_QUERY, NOTICE_QUERY, PARSER_VERSION, TOTALS_VERSION, serviceOf } from "../../admin/gmail/parse.js";
 import { fileReceipts } from "../../admin/gmail/file.js";
+import { scanMailbox, DETECT_VERSION } from "../../admin/vault/detect.js";
+import { sealTo } from "../../admin/vault/crypto.js";
+import { randomUUID } from "node:crypto";
 
 const env = process.env;
 const TASK = env.TASK || "receipts";
@@ -321,6 +324,41 @@ async function notices() {
   return { notices: doc.notices.length };
 }
 
+// Documents vault (/admin/vault/): membership, Known Traveler, plate, VIN, policy and warranty numbers. Each find is
+// encrypted to the vault's public key (private/vault_meta.inboxPublic) before it's saved to private/vault_inbox; this
+// job can't decrypt anything there or in the vault. Emails already read are remembered by id in private/vault_scan.
+// The log shows counts only.
+async function vaultScan() {
+  const meta = await readJson("private/vault_meta");
+  if (!meta?.inboxPublic) {
+    log("Documents vault isn't set up yet; skipping its scan.");
+    return {};
+  }
+  const prev = (await readJson("private/vault_scan")) || {};
+  const seen = new Set(prev.v === DETECT_VERSION ? prev.seen || [] : []);
+  const list = async (q, max) => {
+    const ids = [];
+    let pageToken;
+    do {
+      const r = await gmail("messages", { q, maxResults: Math.min(500, max - ids.length), pageToken });
+      ids.push(...(r.messages || []).map((m) => m.id));
+      pageToken = r.nextPageToken;
+    } while (pageToken && ids.length < max);
+    return ids;
+  };
+  const r = await scanMailbox({ list, get: (id) => gmail(`messages/${id}`, { format: "full", fields: "id,internalDate,payload" }), seen, budgetMs: 5 * 60000, workers: WORKERS });
+  const sealed = [];
+  for (const f of r.findings) sealed.push({ id: randomUUID(), ...(await sealTo(meta.inboxPublic, f)) });
+  if (sealed.length) {
+    const inbox = (await readJson("private/vault_inbox")) || { items: [] };
+    inbox.items = [...(inbox.items || []), ...sealed].slice(-1500);
+    await writeJson("private/vault_inbox", inbox);
+  }
+  await writeJson("private/vault_scan", { v: DETECT_VERSION, seen: [...seen].slice(-30000), scannedAt: new Date().toISOString(), by: "daily", read: r.read });
+  log(`Documents: read ${r.read} emails (${r.failed} failed, ${r.left} left), added ${sealed.length} encrypted finds.`);
+  return { vaultRead: r.read };
+}
+
 // ---------- run ----------
 
 const status = { task: TASK, state: "running", startedAt: new Date().toISOString() };
@@ -340,6 +378,12 @@ try {
       Object.assign(status, await notices());
     } catch (err) {
       log(`Notices skipped: ${err.message}`);
+    }
+  if (!rc.skipped)
+    try {
+      Object.assign(status, await vaultScan());
+    } catch (err) {
+      log(`Documents scan skipped: ${err.message}`);
     }
   Object.assign(status, rc, { state: "ok" });
 } catch (err) {

@@ -1,0 +1,89 @@
+/* Documents vault. Colors come from the site tokens; status colors are defined here for both themes. */
+:root { --vt-ok: #2f6f4f; --vt-warn: #8a5a0f; --vt-bad: #b5482b; }
+@media (prefers-color-scheme: dark) { :root { --vt-ok: #6fbf8f; --vt-warn: #e0a84f; --vt-bad: #e8846a; } }
+
+.vt { max-width: 1120px; padding-bottom: 48px; display: grid; gap: 14px; }
+.vt-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.vt-grid > * { min-width: 0; }
+.vt-h, .panel h2.vt-h { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.vt-h small { font-size: 0.8rem; margin-left: 4px; }
+.vt-sub { font-size: 0.88rem; margin: 4px 0 10px; }
+.vt-small { font-size: 0.82rem; }
+.vt-mt { margin-top: 14px; }
+p[role="status"]:empty { display: none; }
+
+.vt-lock { max-width: 640px; }
+.vt-form { display: grid; gap: 10px; margin: 12px 0; }
+.vt-form label { display: grid; gap: 4px; font-size: 0.9rem; }
+.vt-form label.vt-check, .vt-check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; margin: 10px 0; }
+.vt-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 0.92rem; }
+.vt-inline select { width: auto; }
+.vt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vt-facts { margin: 8px 0; padding-left: 18px; display: grid; gap: 6px; font-size: 0.92rem; }
+.vt-recovery { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1.1rem; letter-spacing: 0.04em; background: var(--chip); border-radius: 10px; padding: 12px 14px; overflow-wrap: anywhere; user-select: all; }
+.vt-forgot { margin-top: 18px; font-size: 0.9rem; }
+.vt-forgot summary { cursor: pointer; color: var(--muted); }
+.vt-alert { border-color: var(--vt-warn); }
+.vt-banner { display: block; text-decoration: none; font-weight: 600; padding: 12px 16px; }
+
+.vt-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.vt-top input[type="search"] { flex: 1 1 260px; max-width: 420px; }
+.vt-seg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.vt-seg button { font: inherit; font-size: 0.88rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 99px; padding: 4px 12px; cursor: pointer; }
+.vt-seg button[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.vt-seg small { opacity: 0.75; margin-left: 2px; }
+
+.vt-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.vt-card { display: grid; grid-template-columns: 36px 1fr; gap: 10px; border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface); }
+.vt-ic { font-size: 1.5rem; line-height: 1; }
+.vt-body { min-width: 0; display: grid; gap: 4px; }
+.vt-body small { font-size: 0.8rem; }
+.vt-title, .vt-link { font: inherit; font-weight: 600; color: var(--text); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.vt-title:hover, .vt-link:hover { color: var(--accent); text-decoration: underline; }
+.vt-num { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vt-num code, .vt-dl code, .vt-tbl code { font-size: 0.95rem; background: var(--chip); padding: 2px 8px; border-radius: 6px; overflow-wrap: anywhere; }
+.vt-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.vt-pills:empty { display: none; }
+.vt-pill { display: inline-flex; font-size: 0.78rem; padding: 1px 9px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
+.vt-pill.warn { color: var(--vt-warn); }
+.vt-pill.bad { color: var(--vt-bad); }
+.vt-soon { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+
+.vt-dlg { border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); padding: 0; width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 32px); }
+.vt-dlg::backdrop { background: rgb(0 0 0 / 0.45); }
+.vt-dlg-in { padding: 20px 22px; }
+.vt-dlg h2 { margin-top: 0; font-size: 1.2rem; }
+.vt-dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.vt-dl dt { color: var(--muted); font-size: 0.88rem; padding-top: 3px; }
+.vt-dl dd { margin: 0; overflow-wrap: anywhere; }
+.vt-notes { white-space: pre-wrap; }
+.vt-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-top: 14px; }
+.vt-files:empty { display: none; }
+.vt-files figure { margin: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.vt-thumb { min-height: 90px; display: grid; place-items: center; color: var(--muted); font-size: 0.85rem; }
+.vt-thumb img { width: 100%; height: auto; display: block; }
+.vt-files figcaption { padding: 6px 8px; font-size: 0.8rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
+.vt-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.vt-presets .btn { text-align: left; }
+.vt-field { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: 6px; margin-bottom: 6px; }
+.vt-filelist { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; font-size: 0.88rem; }
+.vt-upload { display: inline-flex; margin: 4px 8px 4px 0; cursor: pointer; }
+
+.vt-scroll { overflow-x: auto; }
+.vt-tbl { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.vt-tbl th { text-align: left; font-weight: 600; font-size: 0.8rem; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.vt-tbl td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.vt-cellsub { display: block; font-size: 0.8rem; margin-top: 2px; overflow-wrap: anywhere; }
+.vt-acts { white-space: nowrap; text-align: right; }
+.vt-acts .btn + .btn { margin-left: 6px; }
+
+@media (max-width: 640px) {
+  .vt-two { grid-template-columns: 1fr; }
+  .vt-dl { grid-template-columns: 1fr; gap: 2px; }
+  .vt-dl dd { margin-bottom: 8px; }
+  .vt-acts { white-space: normal; }
+  .vt-acts .btn { display: block; width: 100%; margin: 0 0 4px 0 !important; }
+  .vt-tbl thead { display: none; }
+  .vt-tbl tr { display: grid; border-bottom: 1px solid var(--border); padding: 6px 0; }
+  .vt-tbl td { border: 0; padding: 4px 0; }
+}
