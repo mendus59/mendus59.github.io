@@ -180,7 +180,7 @@ function compute(s, sinceIdx, spread) {
   const got = nx.current ? +nx.contract || 0 : 0;
   const plan = (spend) => {
     const gap = spend - inNext;
-    const keep = Math.max(0, gap + due); // what contract work must leave you with
+    const keep = Math.max(0, gap + due); // contract income needed after tax
     const fromSurplus = Math.min(due, Math.max(0, -gap)); // catch-up that next month's pay surplus covers
     const bill = keep / (1 - tax); // what to bill for it, before tax
     return { gap, keep, fromSurplus, catchUp: due - fromSurplus, bill, tax: bill - keep, left: Math.max(0, bill - got) };
@@ -263,10 +263,10 @@ function render() {
     `<tr class="tot"><td>Not covered (negative is a surplus)</td>${both((x) => money(x.gap))}</tr>` +
     (c.due ? `<tr><td>Catch-up</td>${cell(money(c.due))}${cell(money(c.due))}</tr>` : "") +
     (c.due && (P.fromSurplus || M.fromSurplus) ? `<tr><td>Catch-up covered by the pay surplus</td>${both((x) => money(-x.fromSurplus))}</tr>` : "") +
-    `<tr><td>Contract work must leave you</td>${both((x) => money(x.keep))}</tr>` +
-    (c.tax ? `<tr><td>Tax on it (${pct}%)</td>${both((x) => money(x.tax))}</tr>` : "") +
+    `<tr><td>Contract income needed (after tax)</td>${both((x) => money(x.keep))}</tr>` +
+    (c.tax ? `<tr><td>Plus tax on that income (${pct}%)</td>${both((x) => money(x.tax))}</tr>` : "") +
     (c.got ? `<tr><td>Already deposited</td>${cell(money(-c.got))}${cell(money(-c.got))}</tr>` : "") +
-    `<tr class="tot"><td>${c.got ? "Still to bill" : "Contract work to bill"}</td>${both((x) => `${money(x.left)}<br><span class="muted">${c.hrs(x.left)} h</span>`)}</tr>`;
+    `<tr class="tot"><td>${c.got ? "Still to bill (before tax)" : "Contract work to bill (before tax)"}</td>${both((x) => `${money(x.left)}<br><span class="muted">${c.hrs(x.left)} h</span>`)}</tr>`;
   $("nextNote").textContent = s.next.note || "";
   // Catch-up: what's due this month, less what next month's pay surplus covers (projection column).
   $("cAmt").textContent = money(P.catchUp);
