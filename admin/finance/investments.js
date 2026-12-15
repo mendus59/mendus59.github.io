@@ -266,6 +266,7 @@ export function holdingRows({ holdings, prices, accts, from, to, names }) {
 
 let cache = null; // { doc, prices, pricesAt, hist }
 export const forgetHoldings = () => void (cache = null);
+export const holdingsData = () => load();
 async function load(force) {
   if (cache && !force) return cache;
   const y = +localToday().slice(0, 4);
