@@ -51,13 +51,13 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 
 /* ---------- Spending & Accounts widgets ---------- */
 :root {
-  --viz-s1: #257de0; --viz-s2: #f47230; --viz-s3: #1f9e89; --viz-grid: #e7e7e7; --viz-base: #c2c2c2; --viz-track: #ece8de;
+  --viz-s1: #257de0; --viz-s2: #f47230; --viz-s3: #1f9e89; --viz-up: #0a8f1e; --viz-grid: #e7e7e7; --viz-base: #c2c2c2; --viz-track: #ece8de;
   --viz-over: #dc3c3d; --viz-near: #c98a00;
   --cal-0: #f1efe9; --cal-1: #cce3fd; --cal-2: #9dc8f7; --cal-3: #6aabf1; --cal-4: #2370cd; --cal-5: #0f4a96;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --viz-s1: #338ced; --viz-s2: #e76624; --viz-s3: #3cbfa6; --viz-grid: #303030; --viz-base: #474747; --viz-track: #262b29;
+    --viz-s1: #338ced; --viz-s2: #e76624; --viz-s3: #3cbfa6; --viz-up: #0aac23; --viz-grid: #303030; --viz-base: #474747; --viz-track: #262b29;
     --viz-over: #eb6263; --viz-near: #e0a84f;
     --cal-0: #232826; --cal-1: #0e3d7e; --cal-2: #1757ac; --cal-3: #2370cd; --cal-4: #519ced; --cal-5: #9dc8f7;
   }
@@ -258,3 +258,22 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #investments .inv-row:hover td, #investments .inv-row:focus td { background: var(--chip); }
 #investments .inv-row.inv-sel td { background: color-mix(in srgb, var(--viz-s1) 14%, transparent); }
 #investments .inv-tbl td:first-child { min-width: 200px; }
+
+/* Net worth trend */
+#nwTrend .viz-opts { gap: 6px 14px; }
+#nwTrend .viz-opts input[type="checkbox"] { width: auto !important; }
+.viz .viz-line.s1 { stroke: var(--viz-s1); }
+.viz .viz-line.s2 { stroke: var(--viz-s2); }
+.viz .nw-est { opacity: 0.5; }
+.viz .nw-area { stroke: var(--surface); stroke-width: 1; opacity: 0.85; }
+.viz .nw-total { stroke: var(--text); stroke-width: 2; }
+.viz .nw-cross { stroke: var(--viz-base); stroke-width: 1; opacity: 0; }
+.viz .viz-hit:hover .nw-cross, .viz .viz-hit:focus .nw-cross { opacity: 1; }
+.viz .nw-up { fill: var(--viz-up); stroke: var(--surface); stroke-width: 1; }
+.viz .nw-down { fill: var(--viz-over); stroke: var(--surface); stroke-width: 1; }
+.viz .nw-mark:hover path, .viz .nw-mark:focus path { stroke: var(--text); }
+.key.nw-up { background: var(--viz-up); clip-path: polygon(50% 0, 100% 100%, 0 100%); border-radius: 0; }
+.key.nw-down { background: var(--viz-over); clip-path: polygon(0 0, 100% 0, 50% 100%); border-radius: 0; }
+.key.key-line { background: var(--text); height: 3px; width: 14px; vertical-align: 3px; }
+.key.nw-key-est { background: var(--viz-s1); opacity: 0.5; }
+#nwTrend .viz-legend { flex-wrap: wrap; }

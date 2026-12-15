@@ -777,7 +777,7 @@ function renderTab(view) {
       ),
         appendSubAudit(root, state.snap, tabActions);
     else if (view === "networth") {
-      renderNetWorth(root, state.snap, tipAttrs);
+      renderNetWorth(root, state.snap, tipAttrs, prefs, setPrefs);
       root.insertAdjacentHTML("beforeend", `<p class="fin-note">Holdings, performance and the investment breakdown are on the <a href="admin/finance/#investments">Investments</a> tab.</p>`);
     } else if (view === "investments") {
       // Performance (its own docs, loaded on first visit) on top, then the asset-mix breakdown and projection.
