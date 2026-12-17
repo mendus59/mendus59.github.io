@@ -240,7 +240,9 @@ imported timesheet in `private/worklog_f_<id>` (the .xlsx as base64, so it can b
   2 or 4 weeks) and a default task, then upload its blank .xlsx template. The template's task rows are read from it.
   The cell map (which cells hold the name, dates, totals and day columns) defaults to the current template's layout and can
   be changed per template.
-- **Log time**: date, hours, task and an optional note, or paste lines from notes (`2026-12-16 3.5h ...`). The top
+- **Log time**: date, start and end time (or just hours), task and an optional note; a day can hold several sessions,
+  which add up to one day on the timesheet. Hours that disagree with the times, or sessions that overlap, aren't saved.
+  Notes can be pasted too (`1/7 10am-2pm, 9pm-11:30pm` or `2026-12-16 3.5h ...`). The top
   panel shows the next timesheet's short and long period with the hours in each; **Generate** fills the template and
   downloads it. Each worked day gets its own column with its date; hours land on the row whose label matches the
   task. Totals are rewritten as formulas and Excel recalculates on open.

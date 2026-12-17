@@ -322,9 +322,78 @@ export async function readTimesheet(bytes, map, fileName) {
   };
 }
 
+// ---------- work sessions (start and end times) ----------
+
+// "10am", "9:30 pm", "21:00", "9" → minutes after midnight plus whether am/pm was given; null if not a time.
+function readClock(text) {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(a|p)?\.?m?\.?$/i.exec(String(text).trim());
+  if (!m) return null;
+  let h = +m[1];
+  const min = +(m[2] || 0);
+  if (h > 23 || min > 59) return null;
+  const mer = m[3]?.toLowerCase() || "";
+  if (mer && (h < 1 || h > 12)) return null;
+  if (mer === "p" && h < 12) h += 12;
+  if (mer === "a" && h === 12) h = 0;
+  return { mins: h * 60 + min, mer, h24: !mer && (h > 12 || h === 0 || /^0/.test(m[1])) };
+}
+const hhmm = (mins) => `${pad(Math.floor(mins / 60) % 24)}:${pad(mins % 60)}`;
+
+// A range like "10am-2pm", "9pm to 11:30pm", "10-2" or "13:00–17:30" → { start: "HH:MM", end: "HH:MM" }.
+// Without am/pm, times are read as the working day ("10-2" is 10 AM to 2 PM, "3:30-5" is 3:30 to 5 PM); with them,
+// an end before the start runs past midnight.
+export function readRange(a, b) {
+  const s = readClock(a);
+  const e = readClock(b);
+  if (!s || !e) return null;
+  let start = s.mins;
+  let end = e.mins;
+  if (!s.mer && e.mer && !s.h24) {
+    // "10-2pm": the start takes the end's half of the day unless that puts it after the end.
+    const alt = (start % 720) + (e.mer === "p" ? 720 : 0);
+    start = alt <= end ? alt : alt - 720 >= 0 ? alt - 720 : alt;
+  }
+  // A bare 1–6 o'clock start is afternoon ("3:30-5" is 3:30 to 5 PM), not the middle of the night.
+  if (!s.mer && !e.mer && !s.h24 && start >= 60 && start < 420) start += 720;
+  if (!s.mer && !e.mer && !e.h24 && end <= start && end + 720 > start) end += 720;
+  return { start: hhmm(start), end: hhmm(end % 1440) };
+}
+
+// Hours between two "HH:MM" times; an end at or before the start means the session ran past midnight.
+export function sessionHours(start, end) {
+  if (!/^\d{2}:\d{2}$/.test(start || "") || !/^\d{2}:\d{2}$/.test(end || "")) return null;
+  const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  let d = toMin(end) - toMin(start);
+  if (d <= 0) d += 1440;
+  return Math.round((d / 60) * 100) / 100;
+}
+
+// "14:30" → "2:30 PM"
+export function clock12(t) {
+  if (!t) return "";
+  const h = +t.slice(0, 2);
+  return `${h % 12 || 12}:${t.slice(3, 5)} ${h < 12 ? "AM" : "PM"}`;
+}
+
+// Do two sessions on the same day overlap? (Sessions past midnight count up to 24:00.)
+export function overlaps(a, b) {
+  if (!a.start || !a.end || !b.start || !b.end) return false;
+  const span = (x) => {
+    const s = +x.start.slice(0, 2) * 60 + +x.start.slice(3, 5);
+    return [s, s + sessionHours(x.start, x.end) * 60];
+  };
+  const [s1, e1] = span(a);
+  const [s2, e2] = span(b);
+  return s1 < e2 && s2 < e1;
+}
+
 // ---------- pasted notes (e.g. from Obsidian) ----------
 
-// One entry per line holding a date and an hours figure: "2026-12-16 3.5h API fixes", "12/16 - 2.5 hours", …
+const TIME = String.raw`\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?|[ap]\b)?`;
+const RANGE = new RegExp(String.raw`(${TIME})\s*(?:-|–|—|to|until)\s*(${TIME})`, "gi");
+
+// One line per day: a date, then either hours ("3.5h") or one or more time ranges ("10am-2pm, 9pm-11:30pm"). Each
+// range becomes its own session; "2026-12-16 3.5h API fixes" and "12/16 - 2 hours" still work.
 export function parseLines(text, year = todayIso().slice(0, 4)) {
   const out = [];
   const skipped = [];
@@ -340,13 +409,30 @@ export function parseLines(text, year = todayIso().slice(0, 4)) {
       date = `${y}-${pad(m[1])}-${pad(m[2])}`;
     }
     if (m) rest = line.slice(0, m.index) + " " + line.slice(m.index + m[0].length);
-    const h = /(\d+(?:\.\d+)?)\s*(?:h\b|hrs?\b|hours?\b)/i.exec(rest) || /(?:^|\s)(\d+(?:\.\d+)?)(?=\s|$)/.exec(rest);
-    if (!date || !h || isNaN(utc(date)) || !(+h[1] > 0) || +h[1] > 24) {
+    if (!date || isNaN(utc(date))) {
       skipped.push(raw.trim());
       continue;
     }
-    const note = (rest.slice(0, h.index) + " " + rest.slice(h.index + h[0].length)).replace(/^[\s\-–—:|,]+|[\s\-–—:|,]+$/g, "").replace(/\s+/g, " ");
-    out.push({ date, hours: +h[1], note });
+    const tidy = (t) => t.replace(/^[\s\-–—:|,;&]+|[\s\-–—:|,;&]+$/g, "").replace(/\s+(and|&)\s*$/i, "").replace(/\s+/g, " ");
+    const ranges = [];
+    const note = tidy(
+      rest.replace(RANGE, (all, a, b) => {
+        const r = readRange(a, b);
+        if (!r) return all;
+        ranges.push(r);
+        return " ";
+      }).replace(/(^|\s)(and|&)(?=\s|$)/gi, " "),
+    );
+    if (ranges.length) {
+      for (const r of ranges) out.push({ date, start: r.start, end: r.end, hours: sessionHours(r.start, r.end), note });
+      continue;
+    }
+    const h = /(\d+(?:\.\d+)?)\s*(?:h\b|hrs?\b|hours?\b)/i.exec(rest) || /(?:^|\s)(\d+(?:\.\d+)?)(?=\s|$)/.exec(rest);
+    if (!h || !(+h[1] > 0) || +h[1] > 24) {
+      skipped.push(raw.trim());
+      continue;
+    }
+    out.push({ date, hours: +h[1], note: tidy(rest.slice(0, h.index) + " " + rest.slice(h.index + h[0].length)) });
   }
   return { entries: out, skipped };
 }

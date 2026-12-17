@@ -61,3 +61,10 @@
   .wl-period { flex-direction: column; align-items: stretch; }
   .wl-actions { justify-content: flex-start; }
 }
+
+/* Sessions in the same day share one date cell; only the last session draws the day's bottom line. */
+.wl-table tr.wl-daymid td { border-bottom-color: transparent; }
+.wl-table tr.wl-daymid + tr td, .wl-table td[rowspan] { border-bottom: 1px solid var(--border); }
+.wl-table small b { color: var(--text); font-weight: 600; }
+.wl-form input.wl-invalid { border-color: #b3261e; outline: 2px solid #b3261e; outline-offset: 0; background: rgb(179 38 30 / 0.06); }
+@media (prefers-color-scheme: dark) { .wl-form input.wl-invalid { border-color: #f2b8b5; outline-color: #f2b8b5; background: rgb(242 184 181 / 0.08); } }

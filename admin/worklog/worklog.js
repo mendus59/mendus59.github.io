@@ -21,6 +21,9 @@ import {
   addDays,
   shortMD,
   niceDate,
+  sessionHours,
+  clock12,
+  overlaps,
 } from "./timesheet.js";
 
 const $ = (id) => document.getElementById(id);
@@ -169,7 +172,9 @@ function logForm() {
     <form id="log-form" class="wl-form">
       ${gigPick}
       <label>Date <input type="date" id="lf-date" required value="${e?.date || todayIso()}"></label>
-      <label>Hours <input type="number" id="lf-hours" required min="0.25" max="24" step="0.25" inputmode="decimal" value="${e?.hours ?? ""}" placeholder="3.5"></label>
+      <label>Start <input type="time" id="lf-start" step="300" value="${e?.start || ""}"></label>
+      <label>End <input type="time" id="lf-end" step="300" value="${e?.end || ""}"></label>
+      <label>Hours <input type="number" id="lf-hours" min="0.25" max="24" step="0.01" inputmode="decimal" value="${e?.hours ?? ""}" placeholder="3.5"><small class="muted" id="lf-hint">Fills in from start and end, or enter hours alone.</small></label>
       <label>Task <select id="lf-task">${taskOptions(gig, e?.task)}</select></label>
       <label class="wl-wide">Note <input type="text" id="lf-note" maxlength="300" value="${esc(e?.note || "")}" placeholder="What you worked on (optional, stays here)"></label>
       <div class="btn-row wl-wide">
@@ -180,7 +185,7 @@ function logForm() {
     </form>
     <details class="wl-paste" ${state.paste ? "open" : ""}>
       <summary>Paste from notes</summary>
-      <p class="muted">One line per day with a date and hours, like <code>2026-12-16 3.5h API fixes</code> or <code>12/16 - 2 hours</code>. Lines without both are skipped.</p>
+      <p class="muted">One line per day with a date and either times or hours, like <code>1/7 10am-2pm, 9pm-11:30pm</code>, <code>2026-12-16 3.5h API fixes</code> or <code>12/16 - 2 hours</code>. Each time range becomes its own session. Lines without a date are skipped.</p>
       <textarea id="paste-text" rows="5">${esc(state.paste?.text || "")}</textarea>
       <div class="btn-row"><button class="btn" type="button" id="paste-read">Preview</button>${state.paste?.entries?.length ? `<button class="btn btn-primary" type="button" id="paste-add">Add ${state.paste.entries.length} ${state.paste.entries.length === 1 ? "entry" : "entries"}</button>` : ""}</div>
       ${state.paste ? pastePreview() : ""}
@@ -190,7 +195,7 @@ function logForm() {
 
 function pastePreview() {
   const p = state.paste;
-  const rows = p.entries.map((e) => `<tr><td>${niceDate(e.date, true)}</td><td class="num">${hrs(e.hours)}</td><td>${esc(e.note)}</td><td>${e.dup ? "already logged, skipped" : ""}</td></tr>`).join("");
+  const rows = p.entries.map((e) => `<tr><td>${niceDate(e.date, true)}</td><td>${e.start ? `${clock12(e.start)} – ${clock12(e.end)}` : ""}</td><td class="num">${hrs(e.hours)}</td><td>${esc(e.note)}</td><td>${e.dup ? "already logged, skipped" : ""}</td></tr>`).join("");
   return `<div class="wl-scroll"><table class="wl-table"><tbody>${rows}</tbody></table></div>${p.skipped.length ? `<p class="muted">Skipped ${p.skipped.length} ${p.skipped.length === 1 ? "line" : "lines"}: ${esc(p.skipped.slice(0, 3).join(" · "))}${p.skipped.length > 3 ? " …" : ""}</p>` : ""}`;
 }
 
@@ -206,24 +211,41 @@ function entriesPanel() {
     ...months.map((m) => [m, new Date(m + "-15T00:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })]),
   ];
   const multi = gigs().length > 1;
-  const rows = list
-    .slice(0, 400)
-    .map((e) => {
-      const s = sheetFor(e);
-      return `<tr>
-        <td>${niceDate(e.date, true)}<small>${new Date(e.date + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</small></td>
+  // One block per day: the date (with the day's total when there are several sessions) spans its sessions' rows.
+  const byDay = new Map();
+  for (const e of list.slice(0, 400)) {
+    const k = `${e.gig}|${e.date}`;
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(e);
+  }
+  const startOf = (e) => e.start || "99:99";
+  const rows = [...byDay.values()]
+    .map((day) => {
+      day.sort((a, b) => startOf(a).localeCompare(startOf(b)));
+      const first = day[0];
+      const s = sheetFor(first);
+      const dateCell = `<td rowspan="${day.length}">${niceDate(first.date, true)}<small>${new Date(first.date + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}${day.length > 1 ? ` · <b>${hrs(sum(day))}</b> total` : ""}</small></td>`;
+      const sheetCell = `<td rowspan="${day.length}">${s ? `<span class="wl-pill">${shortMD(s.from)} to ${shortMD(s.to)}</span>` : `<span class="wl-pill wl-open">open</span>`}</td>`;
+      return day
+        .map(
+          (e, i) => `<tr class="${i === day.length - 1 ? "wl-daylast" : "wl-daymid"}">
+        ${i === 0 ? dateCell : ""}
+        <td>${e.start ? `${clock12(e.start)} – ${clock12(e.end)}` : `<span class="muted">no times</span>`}</td>
         <td class="num">${hrs(e.hours)}</td>
         <td>${multi ? `${esc(gigById(e.gig)?.name)} · ` : ""}${esc(e.task)}${e.note ? `<small>${esc(e.note)}</small>` : ""}</td>
-        <td>${s ? `<span class="wl-pill">${shortMD(s.from)} to ${shortMD(s.to)}</span>` : `<span class="wl-pill wl-open">open</span>`}</td>
+        ${i === 0 ? sheetCell : ""}
         <td><div class="wl-actions"><button class="btn btn-sm" type="button" data-edit="${e.id}">Edit</button><button class="btn btn-sm btn-danger" type="button" data-del="${e.id}">Delete</button></div></td>
-      </tr>`;
+      </tr>`,
+        )
+        .join("");
     })
     .join("");
+  const days = new Set(list.map((e) => `${e.gig}|${e.date}`)).size;
   return `<section class="panel">
     <div class="wl-top"><h2>Logged time</h2>
       <label class="wl-filter">Show <select id="entry-filter">${opts.map(([v, t]) => `<option value="${v}" ${v === filter ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label></div>
-    <p class="muted">${list.length} ${list.length === 1 ? "entry" : "entries"} · ${hrs(sum(list))}</p>
-    ${list.length ? `<div class="wl-scroll"><table class="wl-table"><thead><tr><th>Date</th><th class="num">Hours</th><th>Task</th><th>Timesheet</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">Nothing here yet.</p>`}
+    <p class="muted">${days} ${days === 1 ? "day" : "days"} · ${list.length} ${list.length === 1 ? "session" : "sessions"} · ${hrs(sum(list))}</p>
+    ${list.length ? `<div class="wl-scroll"><table class="wl-table"><thead><tr><th>Date</th><th>Time</th><th class="num">Hours</th><th>Task</th><th>Timesheet</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">Nothing here yet.</p>`}
   </section>`;
 }
 
@@ -257,9 +279,24 @@ function bindLog() {
     ev.preventDefault();
     const gig = $("lf-gig").value;
     const date = $("lf-date").value;
-    const hours = Math.round(+$("lf-hours").value * 100) / 100;
+    const start = $("lf-start").value;
+    const end = $("lf-end").value;
+    if (!!start !== !!end) return flash("log-msg", "Enter both a start and an end time, or neither.", true);
+    const typed = $("lf-hours").value === "" ? null : Math.round(+$("lf-hours").value * 100) / 100;
+    const timed = start ? sessionHours(start, end) : null;
+    if (timed != null && typed != null && Math.abs(typed - timed) > 0.01) {
+      for (const id of ["lf-hours", "lf-start", "lf-end"]) {
+        $(id).classList.add("wl-invalid");
+        $(id).setAttribute("aria-invalid", "true");
+      }
+      $("lf-hours").focus();
+      return flash("log-msg", `${clock12(start)} – ${clock12(end)} is ${hrs(timed)}, not ${hrs(typed)}. Fix the times or the hours, or clear the hours to use the times.`, true);
+    }
+    const hours = timed ?? typed;
     if (!date || !(hours > 0) || hours > 24) return flash("log-msg", "Enter a date and between 0.25 and 24 hours.", true);
-    const fields = { gig, date, hours, task: $("lf-task").value, note: $("lf-note").value.trim() };
+    const fields = { gig, date, start: start || "", end: end || "", hours, task: $("lf-task").value, note: $("lf-note").value.trim() };
+    const clash = start && state.data.entries.find((x) => x.id !== state.editing && x.gig === gig && x.date === date && overlaps(x, fields));
+    if (clash) return flash("log-msg", `That overlaps the ${clock12(clash.start)} – ${clock12(clash.end)} session on ${niceDate(date)}.`, true);
     if (state.editing) Object.assign(state.data.entries.find((x) => x.id === state.editing), fields);
     else state.data.entries.push({ id: uid(), at: Date.now(), ...fields });
     const was = state.editing;
@@ -270,9 +307,32 @@ function bindLog() {
       return flash("log-msg", `Couldn't save: ${err.message || err}`, true);
     }
     renderLog();
-    flash("log-msg", was ? "Saved." : `Added ${hrs(hours)} on ${niceDate(date)}.`);
+    const day = sum(state.data.entries.filter((x) => x.gig === gig && x.date === date));
+    flash("log-msg", `${was ? "Saved" : `Added ${hrs(hours)}`}. ${niceDate(date)} now totals ${hrs(day)}.`);
     if (!was) $("lf-hours")?.focus();
   });
+  // Hours follow start/end until typed over; a typed figure that disagrees with the times blocks saving.
+  const clearBad = () => {
+    for (const id of ["lf-hours", "lf-start", "lf-end"]) {
+      $(id)?.classList.remove("wl-invalid");
+      $(id)?.removeAttribute("aria-invalid");
+    }
+  };
+  const fillHours = () => {
+    clearBad();
+    const h = sessionHours($("lf-start").value, $("lf-end").value);
+    if (h != null && ($("lf-hours").value === "" || $("lf-hours").dataset.auto === "1")) {
+      $("lf-hours").value = h;
+      $("lf-hours").dataset.auto = "1";
+    }
+  };
+  $("lf-start")?.addEventListener("input", fillHours);
+  $("lf-end")?.addEventListener("input", fillHours);
+  $("lf-hours")?.addEventListener("input", () => {
+    $("lf-hours").dataset.auto = "0";
+    clearBad();
+  });
+  if ($("lf-hours") && state.editing) $("lf-hours").dataset.auto = $("lf-start").value ? "1" : "0";
   $("lf-cancel")?.addEventListener("click", () => {
     state.editing = null;
     renderLog();
@@ -307,14 +367,15 @@ function bindLog() {
     const gig = $("lf-gig").value;
     const r = parseLines(text);
     const task = $("lf-task").value;
-    for (const e of r.entries) e.dup = state.data.entries.some((x) => x.gig === gig && x.date === e.date && +x.hours === +e.hours);
+    for (const e of r.entries)
+      e.dup = state.data.entries.some((x) => x.gig === gig && x.date === e.date && (e.start ? x.start === e.start && x.end === e.end : !x.start && +x.hours === +e.hours));
     state.paste = { text, ...r, gig, task };
     renderLog();
   });
   $("paste-add")?.addEventListener("click", async () => {
     const p = state.paste;
     const add = p.entries.filter((e) => !e.dup);
-    for (const e of add) state.data.entries.push({ id: uid(), at: Date.now(), gig: p.gig, date: e.date, hours: e.hours, task: p.task, note: e.note });
+    for (const e of add) state.data.entries.push({ id: uid(), at: Date.now(), gig: p.gig, date: e.date, start: e.start || "", end: e.end || "", hours: e.hours, task: p.task, note: e.note });
     await save();
     state.paste = null;
     renderLog();
