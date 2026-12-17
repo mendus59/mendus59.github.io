@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <!-- Logged time and timesheet files live only in owner-only Firestore docs; this page talks to Google sign-in and
        Firestore and nothing else. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data:; style-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../../">
   <title>Work Log</title>
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
   <link rel="stylesheet" href="admin/worklog/worklog.css">
+  <script src="admin/frame-guard.js"></script>
   <script type="module" src="admin/nav.js"></script>
   <script type="module" src="admin/worklog/worklog.js"></script>
 </head>

@@ -4,16 +4,10 @@
 // only send mail to the address it was created for.
 const WEB3FORMS_KEY = "fa4ca80d-9110-4a14-9fa1-e406de0fe385";
 
-// Fallback while no key is set: the address is assembled only after a click, so it is not in the
-// HTML for scrapers to read.
-const parts = ["bW", "Vu", "ZH", "Vz", "NT", "lA", "Z2", "1h", "aW", "wu", "Y2", "9t"];
-
 document.getElementById("year").textContent = new Date().getFullYear();
 
 const form = document.getElementById("contact-form");
 const status = document.getElementById("form-status");
-const reveal = document.getElementById("reveal-email");
-const intro = document.querySelector("#contact .muted");
 
 if (WEB3FORMS_KEY) {
   form.hidden = false;
@@ -49,15 +43,4 @@ if (WEB3FORMS_KEY) {
       button.disabled = false;
     }
   });
-} else {
-  intro.textContent = "The best way to reach me is LinkedIn, or by email.";
-  reveal.hidden = false;
-  reveal.addEventListener("click", () => {
-    const address = atob(parts.join(""));
-    const link = document.createElement("a");
-    link.className = "btn btn-primary";
-    link.href = "mailto:" + address;
-    link.textContent = address;
-    reveal.replaceWith(link);
-  }, { once: true });
 }
