@@ -241,7 +241,8 @@ imported timesheet in `private/worklog_f_<id>` (the .xlsx as base64, so it can b
   The cell map (which cells hold the name, dates, totals and day columns) defaults to the current template's layout and can
   be changed per template.
 - **Log time**: date, start and end time (or just hours), task and an optional note; a day can hold several sessions,
-  which add up to one day on the timesheet. Times are picked from an hour list and a minute list; the Settings panel
+  which add up to one day on the timesheet. A session that starts before 3 AM counts toward the day before (work after
+  midnight belongs to that night). Times are picked from an hour list and a minute list; the Settings panel
   on Gigs & templates sets which minutes are offered (on the hour, every 30/15/10/5 minutes, or every minute). Hours that disagree with the times, or sessions that overlap, aren't saved.
   Notes can be pasted too (`1/7 10am-2pm, 9pm-11:30pm` or `2026-12-16 3.5h ...`). The top
   panel shows the next timesheet's short and long period with the hours in each; **Generate** fills the template and

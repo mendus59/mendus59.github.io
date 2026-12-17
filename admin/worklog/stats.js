@@ -99,18 +99,26 @@ export function patterns(entries, year) {
     d.hours += +e.hours;
     d.days.add(e.date);
   }
+  // Each session's hours are split by the clock across the bands; night runs 9 PM to 3 AM (work after midnight
+  // belongs to the evening before, the same rule the log uses).
   const bands = [
-    ["Morning", "before noon", 0, 12],
-    ["Afternoon", "noon–5 PM", 12, 17],
-    ["Evening", "5–9 PM", 17, 21],
-    ["Night", "after 9 PM", 21, 24],
+    ["Morning", "3 AM–noon", 180, 720],
+    ["Afternoon", "noon–5 PM", 720, 1020],
+    ["Evening", "5–9 PM", 1020, 1260],
+    ["Night", "9 PM–3 AM", 1260, 1620],
   ].map(([name, note, from, to]) => ({ name, note, from, to, hours: 0 }));
   let timed = 0;
+  const STEP = 5;
   for (const e of list) {
     if (!e.start) continue;
     timed += +e.hours;
-    const h = +e.start.slice(0, 2);
-    bands.find((b) => h >= b.from && h < b.to).hours += +e.hours;
+    let t = +e.start.slice(0, 2) * 60 + +e.start.slice(3, 5);
+    if (t < 180) t += 1440;
+    const mins = Math.round(+e.hours * 60);
+    for (let m = 0; m < mins; m += STEP) {
+      const clock = ((t + m - 180) % 1440) + 180; // 180..1619
+      bands.find((b) => clock >= b.from && clock < b.to).hours += Math.min(STEP, mins - m) / 60;
+    }
   }
   return {
     weekdays: days.map((d) => ({ name: d.name, hours: r2(d.hours), days: d.days.size })),

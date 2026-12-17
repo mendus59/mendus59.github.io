@@ -24,6 +24,9 @@ import {
   sessionHours,
   clock12,
   overlaps,
+  workDay,
+  calendarDay,
+  lateNight,
 } from "./timesheet.js";
 import { statsHtml, bindCharts } from "./stats.js";
 
@@ -218,7 +221,7 @@ function logForm() {
     <h2>${e ? "Edit time" : "Log time"}</h2>
     <form id="log-form" class="wl-form">
       ${gigPick}
-      <label>Date <input type="date" id="lf-date" required value="${e?.date || todayIso()}"></label>
+      <label>Date <input type="date" id="lf-date" required value="${e ? calendarDay(e.date, e.start) : todayIso()}"><small class="muted" id="lf-dayhint"></small></label>
       <div class="wl-field"><span class="wl-label" id="lf-start-l">Start</span>${timePicker("lf-start", e?.start)}</div>
       <div class="wl-field"><span class="wl-label" id="lf-end-l">End</span>${timePicker("lf-end", e?.end)}</div>
       <label>Hours <input type="number" id="lf-hours" min="0.25" max="24" step="0.01" inputmode="decimal" value="${e?.hours ?? ""}" placeholder="3.5"><small class="muted" id="lf-hint">Fills in from start and end, or enter hours alone.</small></label>
@@ -265,7 +268,7 @@ function entriesPanel() {
     if (!byDay.has(k)) byDay.set(k, []);
     byDay.get(k).push(e);
   }
-  const startOf = (e) => e.start || "99:99";
+  const startOf = (e) => (!e.start ? "99:99" : lateNight(e.start) ? `3${e.start}` : e.start); // after-midnight sessions last
   const rows = [...byDay.values()]
     .map((day) => {
       day.sort((a, b) => startOf(a).localeCompare(startOf(b)));
@@ -277,7 +280,7 @@ function entriesPanel() {
         .map(
           (e, i) => `<tr class="${i === day.length - 1 ? "wl-daylast" : "wl-daymid"}">
         ${i === 0 ? dateCell : ""}
-        <td>${e.start ? `${clock12(e.start)} – ${clock12(e.end)}` : `<span class="muted">no times</span>`}</td>
+        <td>${e.start ? `${clock12(e.start)} – ${clock12(e.end)}${lateNight(e.start) ? `<small>after midnight</small>` : e.end <= e.start ? `<small>ends next morning</small>` : ""}` : `<span class="muted">no times</span>`}</td>
         <td class="num">${hrs(e.hours)}</td>
         <td>${multi ? `${esc(gigById(e.gig)?.name)} · ` : ""}${esc(e.task)}${e.note ? `<small>${esc(e.note)}</small>` : ""}</td>
         ${i === 0 ? sheetCell : ""}
@@ -325,8 +328,8 @@ function bindLog() {
   $("log-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const gig = $("lf-gig").value;
-    const date = $("lf-date").value;
     const start = $("lf-start").value;
+    const date = $("lf-date").value && workDay($("lf-date").value, start);
     const end = $("lf-end").value;
     if (!!start !== !!end) return flash("log-msg", "Enter both a start and an end time, or neither.", true);
     const typed = $("lf-hours").value === "" ? null : Math.round(+$("lf-hours").value * 100) / 100;
@@ -365,6 +368,14 @@ function bindLog() {
       $(id)?.removeAttribute("aria-invalid");
     }
   };
+  const dayHint = () => {
+    const d = $("lf-date").value;
+    const st = $("lf-start").value;
+    $("lf-dayhint").textContent = d && lateNight(st) ? `Before 3 AM, so it counts toward ${niceDate(workDay(d, st))}.` : "";
+  };
+  $("lf-date")?.addEventListener("input", dayHint);
+  $("lf-start")?.addEventListener("input", dayHint);
+  if ($("lf-dayhint")) dayHint();
   const fillHours = () => {
     clearBad();
     const h = sessionHours($("lf-start").value, $("lf-end").value);
