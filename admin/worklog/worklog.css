@@ -1,0 +1,63 @@
+/* Work Log. Same width and panel look as the other admin pages. */
+:root { --wl-warn: #8a5a0f; --wl-ok: #2f6f4f; }
+@media (prefers-color-scheme: dark) { :root { --wl-warn: #e0a84f; --wl-ok: #6fbf8f; } }
+
+.wl { max-width: 1120px; padding-bottom: 48px; }
+.wl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.wl-grid > * { min-width: 0; }
+.wl-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
+.wl-top h2 { margin: 0; }
+.muted { color: var(--muted); }
+.wl-msg { margin: 8px 0 0; font-size: 0.9rem; min-height: 0; }
+.wl-msg:empty { display: none; }
+.btn-row .wl-msg { margin: 0; align-self: center; }
+.wl-ok { color: var(--wl-ok); }
+.wl-warn { color: var(--wl-warn); font-size: 0.9rem; margin: 10px 0 0; }
+
+.wl-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.wl-period { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--chip); border-radius: 12px; padding: 12px 14px; }
+.wl-period b { display: block; font-size: 0.8rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.wl-period span { display: block; font-size: 1.1rem; font-weight: 600; }
+.wl-period small { display: block; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wl-custom { margin-top: 10px; }
+.wl-custom summary, .wl-paste summary, .wl-tpl summary { cursor: pointer; font-weight: 600; font-size: 0.92rem; }
+.wl-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 10px; }
+.wl-inline label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; font-weight: 600; }
+
+.wl-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; }
+.wl-form label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 0.92rem; }
+.wl-form label small { font-weight: 400; }
+.wl-form label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+.wl-wide { grid-column: 1 / -1; }
+.wl-paste { margin-top: 16px; }
+.wl-paste textarea { margin: 6px 0 8px; }
+
+.wl-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.wl-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.wl-table th, .wl-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.wl-table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.wl-table .num { text-align: right; white-space: nowrap; }
+.wl-table small { display: block; color: var(--muted); font-size: 0.8rem; }
+.wl-table tr.wl-skip td { opacity: 0.6; }
+.wl-table tr.wl-bad td { color: #b3261e; }
+.wl-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.wl-pill { display: inline-block; font-size: 0.76rem; padding: 2px 8px; border-radius: 99px; background: var(--chip); font-weight: 500; white-space: nowrap; }
+.wl-pill.wl-open { color: var(--wl-warn); }
+.wl-filter { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; }
+.wl-filter select { width: auto; }
+
+.wl-tpls { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 14px; }
+.wl-tpls h3 { margin: 0 0 8px; font-size: 1rem; }
+.wl-tpl-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.wl-tpl { border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.wl-tpl-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.wl-tpl-head small { display: block; color: var(--muted); }
+.wl-tpl details { margin-top: 8px; }
+.wl-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.wl-map label { display: flex; flex-direction: column; gap: 2px; font-size: 0.82rem; }
+.wl-upload { display: inline-block; cursor: pointer; font-weight: 600; }
+
+@media (max-width: 600px) {
+  .wl-period { flex-direction: column; align-items: stretch; }
+  .wl-actions { justify-content: flex-start; }
+}
