@@ -224,14 +224,65 @@ export class Workbook {
     if (c) this.#reset(c);
   }
 
+  // Stores each formula's result next to it. Excel recalculates on open anyway, but a file opened in Protected View
+  // (every downloaded file), a preview pane or a phone viewer shows only these stored results, so without them every
+  // total looks empty. SUM over a range and a plain cell reference (all the timesheet uses) are worked out here; any other formula keeps no stale
+  // result and is left to Excel.
+  #cacheFormulas() {
+    const cells = [...this.sheet.getElementsByTagNameNS(NS, "f")].map((f) => f.parentNode);
+    const sums = new Map();
+    for (const c of cells) {
+      const text = c.getElementsByTagNameNS(NS, "f")[0].textContent.replace(/\$/g, "").trim();
+      const m = /^SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)$/i.exec(text);
+      const old = c.getElementsByTagNameNS(NS, "v")[0];
+      if (old) c.removeChild(old);
+      const one = /^([A-Z]+)(\d+)$/i.exec(text); // a plain reference like =Z24
+      if (m) sums.set(c.getAttribute("r"), [colNum(m[1]), +m[2], colNum(m[3]), +m[4]]);
+      else if (one) sums.set(c.getAttribute("r"), [colNum(one[1]), +one[2], colNum(one[1]), +one[2]]);
+    }
+    const values = new Map();
+    const valueOf = (ref) => {
+      if (values.has(ref)) return values.get(ref);
+      if (sums.has(ref)) return null; // not worked out yet
+      const v = this.get(ref);
+      return typeof v === "number" ? v : 0;
+    };
+    // Totals of totals need more than one pass; stop when nothing new resolves.
+    for (let pass = 0; pass < 10 && values.size < sums.size; pass++) {
+      let progress = false;
+      for (const [ref, [c1, r1, c2, r2]] of sums) {
+        if (values.has(ref)) continue;
+        let total = 0;
+        let ready = true;
+        for (let r = r1; r <= r2 && ready; r++)
+          for (let c = c1; c <= c2; c++) {
+            const v = valueOf(colName(c) + r);
+            if (v == null) {
+              ready = false;
+              break;
+            }
+            total += v;
+          }
+        if (ready) {
+          values.set(ref, Math.round(total * 1e6) / 1e6);
+          progress = true;
+        }
+      }
+      if (!progress) break;
+    }
+    for (const [ref, v] of values) {
+      const c = this.cell(ref);
+      c.removeAttribute("t");
+      const el = this.sheet.createElementNS(NS, "v");
+      el.textContent = String(v);
+      c.appendChild(el);
+    }
+  }
+
   // Writes the edited sheet back and returns the .xlsx bytes. Excel recalculates every formula on open, and the
   // calculation chain (a cache Excel rebuilds) is dropped so it can't point at cells that changed.
   async save() {
-    // Cached formula results are stale now: drop them.
-    for (const f of this.sheet.getElementsByTagNameNS(NS, "f")) {
-      const v = f.parentNode.getElementsByTagNameNS(NS, "v")[0];
-      if (v) v.parentNode.removeChild(v);
-    }
+    this.#cacheFormulas();
     let calc = this.book.getElementsByTagNameNS(NS, "calcPr")[0];
     if (!calc) {
       calc = this.book.createElementNS(NS, "calcPr");
