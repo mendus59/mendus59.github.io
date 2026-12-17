@@ -67,7 +67,7 @@ function flash(id, text, isError = false) {
 
 // ---------- data ----------
 
-const blank = () => ({ v: 1, gigs: [], templates: [], entries: [], sheets: [] });
+const blank = () => ({ v: 1, gigs: [], templates: [], entries: [], sheets: [], settings: { timeStep: 15 } });
 
 async function load() {
   const d = await owner.readDoc("private", "worklog");
@@ -157,6 +157,52 @@ function taskOptions(gig, selected) {
   return opts.join("");
 }
 
+// ---------- time pickers ----------
+// An hour list and a minute list that only offers the minutes for the chosen interval (Settings on the Gigs &
+// templates tab), so picking a time needs no scrolling through 60 minutes. A hidden input keeps "HH:MM" for the form.
+
+const STEPS = [
+  [60, "On the hour"],
+  [30, "Every 30 minutes"],
+  [15, "Every 15 minutes"],
+  [10, "Every 10 minutes"],
+  [5, "Every 5 minutes"],
+  [1, "Every minute"],
+];
+const timeStep = () => {
+  const n = +state.data.settings?.timeStep;
+  return STEPS.some(([v]) => v === n) ? n : 15;
+};
+
+function timePicker(id, value) {
+  const step = timeStep();
+  const [h, m] = value ? value.split(":").map(Number) : [null, null];
+  const label = (hr) => `${hr % 12 || 12} ${hr < 12 ? "AM" : "PM"}`;
+  const hours = Array.from({ length: 24 }, (_, hr) => `<option value="${hr}" ${hr === h ? "selected" : ""}>${label(hr)}</option>`).join("");
+  const mins = [];
+  for (let x = 0; x < 60; x += step) mins.push(x);
+  if (m != null && !mins.includes(m)) mins.push(m); // keep an off-interval time that's already saved
+  mins.sort((a, b) => a - b);
+  const minOpts = mins.map((x) => `<option value="${x}" ${x === (m ?? 0) ? "selected" : ""}>:${String(x).padStart(2, "0")}</option>`).join("");
+  return `<span class="wl-time" id="${id}-box">
+    <select id="${id}-h" aria-labelledby="${id}-l"><option value="">--</option>${hours}</select>
+    <select id="${id}-m" aria-label="Minutes" ${mins.length === 1 ? "hidden" : ""}>${minOpts}</select>
+    <input type="hidden" id="${id}" value="${value || ""}">
+  </span>`;
+}
+
+function bindTimePicker(id) {
+  const h = $(`${id}-h`);
+  const m = $(`${id}-m`);
+  if (!h) return;
+  const sync = () => {
+    $(id).value = h.value === "" ? "" : `${String(h.value).padStart(2, "0")}:${String(m.value || 0).padStart(2, "0")}`;
+    $(id).dispatchEvent(new Event("input"));
+  };
+  h.addEventListener("change", sync);
+  m.addEventListener("change", sync);
+}
+
 function logForm() {
   const e = state.editing ? state.data.entries.find((x) => x.id === state.editing) : null;
   const gig = gigById(e?.gig) || activeGigs()[0];
@@ -172,8 +218,8 @@ function logForm() {
     <form id="log-form" class="wl-form">
       ${gigPick}
       <label>Date <input type="date" id="lf-date" required value="${e?.date || todayIso()}"></label>
-      <label>Start <input type="time" id="lf-start" step="300" value="${e?.start || ""}"></label>
-      <label>End <input type="time" id="lf-end" step="300" value="${e?.end || ""}"></label>
+      <div class="wl-field"><span class="wl-label" id="lf-start-l">Start</span>${timePicker("lf-start", e?.start)}</div>
+      <div class="wl-field"><span class="wl-label" id="lf-end-l">End</span>${timePicker("lf-end", e?.end)}</div>
       <label>Hours <input type="number" id="lf-hours" min="0.25" max="24" step="0.01" inputmode="decimal" value="${e?.hours ?? ""}" placeholder="3.5"><small class="muted" id="lf-hint">Fills in from start and end, or enter hours alone.</small></label>
       <label>Task <select id="lf-task">${taskOptions(gig, e?.task)}</select></label>
       <label class="wl-wide">Note <input type="text" id="lf-note" maxlength="300" value="${esc(e?.note || "")}" placeholder="What you worked on (optional, stays here)"></label>
@@ -285,7 +331,7 @@ function bindLog() {
     const typed = $("lf-hours").value === "" ? null : Math.round(+$("lf-hours").value * 100) / 100;
     const timed = start ? sessionHours(start, end) : null;
     if (timed != null && typed != null && Math.abs(typed - timed) > 0.01) {
-      for (const id of ["lf-hours", "lf-start", "lf-end"]) {
+      for (const id of ["lf-hours", "lf-start-h", "lf-start-m", "lf-end-h", "lf-end-m"]) {
         $(id).classList.add("wl-invalid");
         $(id).setAttribute("aria-invalid", "true");
       }
@@ -313,7 +359,7 @@ function bindLog() {
   });
   // Hours follow start/end until typed over; a typed figure that disagrees with the times blocks saving.
   const clearBad = () => {
-    for (const id of ["lf-hours", "lf-start", "lf-end"]) {
+    for (const id of ["lf-hours", "lf-start-h", "lf-start-m", "lf-end-h", "lf-end-m"]) {
       $(id)?.classList.remove("wl-invalid");
       $(id)?.removeAttribute("aria-invalid");
     }
@@ -326,6 +372,8 @@ function bindLog() {
       $("lf-hours").dataset.auto = "1";
     }
   };
+  bindTimePicker("lf-start");
+  bindTimePicker("lf-end");
   $("lf-start")?.addEventListener("input", fillHours);
   $("lf-end")?.addEventListener("input", fillHours);
   $("lf-hours")?.addEventListener("input", () => {
@@ -549,8 +597,22 @@ function renderGigs() {
   el.innerHTML =
     gigs()
       .map((g) => `<section class="panel"><h2>${esc(g.name)}${g.active === false ? ` <span class="wl-pill">inactive</span>` : ""}</h2>${gigForm(g)}${templateBlock(g)}</section>`)
-      .join("") + `<section class="panel"><h2>${gigs().length ? "Add another gig" : "Add a gig"}</h2>${gigForm(null)}</section>`;
+      .join("") +
+    `<section class="panel"><h2>${gigs().length ? "Add another gig" : "Add a gig"}</h2>${gigForm(null)}</section>
+    <section class="panel"><h2>Settings</h2>
+      <div class="wl-form"><label>Start and end times <select id="set-step">${STEPS.map(([v, t]) => `<option value="${v}" ${v === timeStep() ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <small class="muted">Which minutes the time pickers offer on the Log time tab.</small></label></div>
+      <p class="wl-msg" id="set-msg" role="status"></p></section>`;
   bindGigs();
+  $("set-step").addEventListener("change", async (ev) => {
+    state.data.settings = { ...(state.data.settings || {}), timeStep: +ev.target.value };
+    try {
+      await save();
+      flash("set-msg", "Saved.");
+    } catch (err) {
+      flash("set-msg", `Couldn't save: ${err.message || err}`, true);
+    }
+  });
 }
 
 function bindGigs() {
