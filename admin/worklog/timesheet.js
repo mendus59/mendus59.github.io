@@ -238,7 +238,11 @@ export async function fillTimesheet(templateBytes, map, opts) {
   if (m.from) wb.setDate(m.from, opts.from);
   if (m.to) wb.setDate(m.to, opts.to);
   if (m.toLabel && wb.get(m.toLabel) == null) wb.setString(m.toLabel, "To Date:");
-  if (m.total) wb.setNumber(m.total, total);
+  // The "Total Hours Worked" box follows the grand total, so it stays right if the sheet is edited in Excel.
+  if (m.total) {
+    if (m.totalCol && m.totalsRow) wb.setFormula(m.total, `${m.totalCol}${m.totalsRow}`);
+    else wb.setNumber(m.total, total);
+  }
   for (const r of String(m.merges || "").split(/[\s,;]+/).filter(Boolean)) {
     try {
       wb.merge(r);
