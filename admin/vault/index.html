@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <!-- Locked down on purpose: decrypted documents live only in this page, so it may talk to Google sign-in, Firestore
        and Gmail and nothing else, and shows no images from other sites. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://gmail.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' blob: data:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://gmail.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' blob: data:; style-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../../">
   <title>Documents</title>
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
   <link rel="stylesheet" href="admin/vault/vault.css">
+  <script src="admin/frame-guard.js"></script>
   <script type="module" src="admin/nav.js"></script>
   <script type="module" src="admin/vault/vault.js"></script>
 </head>

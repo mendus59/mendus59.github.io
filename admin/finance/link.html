@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <!-- Plaid Link runs in Plaid's own frame; its loader may add inline styles, so only this page allows them. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://*.plaid.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://cdn.plaid.com; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.gstatic.com https://apis.google.com https://cdn.plaid.com; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://*.plaid.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://cdn.plaid.com; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com https://cdn.plaid.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../../">
   <title>Link a bank</title>
@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="assets/styles.css">
   <link rel="stylesheet" href="admin/admin.css">
   <link rel="stylesheet" href="admin/finance/finance.css">
+  <script src="admin/frame-guard.js"></script>
   <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
   <script type="module" src="admin/finance/link.js"></script>
 </head>
