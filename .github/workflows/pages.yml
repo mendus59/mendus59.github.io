@@ -24,8 +24,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # Once the admin answers at https://admin.patmendus.com (its own origin, see admin-hosting.yml), the old
+      # /admin/ pages here become redirects and assets/nav.js becomes the cleanup that forgets the old sign-in.
+      - name: Build the site folder
+        run: |
+          mkdir _site && git archive HEAD | tar -x -C _site
+          if curl -fsS --max-time 20 https://admin.patmendus.com/admin-hosting.txt | grep -q admin-hosting-ok; then
+            echo "Admin lives at admin.patmendus.com; publishing redirects in place of /admin/."
+            find _site/admin -name '*.html' -print0 | while IFS= read -r -d '' page; do
+              cp scripts/admin-hosting/stub.html "$page"
+            done
+            find _site/admin -type f ! -name '*.html' -delete
+            cp assets/admin-moved.js _site/assets/nav.js
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

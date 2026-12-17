@@ -1,0 +1,47 @@
+# Publishes the private admin to Firebase Hosting (https://admin.patmendus.com), its own origin, so none of the
+# project sites on patmendus.com can read its sign-in. Once that address answers, it starts a Pages deploy, and
+# pages.yml then replaces the old patmendus.com/admin/ pages with redirects (see scripts/admin-hosting/).
+name: Deploy admin to Firebase Hosting
+
+on:
+  push:
+    branches: [main]
+    paths: ["admin/**", "assets/**", "data/**", "scripts/admin-hosting/**", ".github/workflows/admin-hosting.yml"]
+  schedule:
+    - cron: "23 */6 * * *" # picks up commits made by the sync jobs (their pushes don't start workflows) and the DNS switch-over
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write # start the Pages deploy that swaps in the redirects
+
+concurrency:
+  group: admin-hosting
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Deploy to Firebase Hosting
+        run: node scripts/admin-hosting/deploy.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Switch patmendus.com/admin/ to redirects once the new address is live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! curl -fsS --max-time 20 https://admin.patmendus.com/admin-hosting.txt | grep -q admin-hosting-ok; then
+            echo "admin.patmendus.com isn't serving the admin yet (DNS or certificate still pending)."; exit 0
+          fi
+          if curl -fsS --max-time 20 https://patmendus.com/admin/ | grep -q "Admin moved"; then
+            echo "patmendus.com/admin/ already redirects."; exit 0
+          fi
+          echo "New address is live; starting a Pages deploy to swap in the redirects."
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/pages.yml/dispatches" -f ref=main
