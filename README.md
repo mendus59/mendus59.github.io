@@ -247,6 +247,10 @@ imported timesheet in `private/worklog_f_<id>` (the .xlsx as base64, so it can b
   panel shows the next timesheet's short and long period with the hours in each; **Generate** fills the template and
   downloads it. Each worked day gets its own column with its date; hours land on the row whose label matches the
   task. Totals are rewritten as formulas and Excel recalculates on open.
+- **Stats**: per year (or all years) the total hours, days, sessions, hours per day and per month, the busiest month,
+  and the change against the same stretch of last year; hours by month with the average marked; the last 3 months and
+  4 weeks against the ones before; a 12-week chart; hours by weekday and time of day; and month-by-month and
+  year-by-year tables. Worked out in the browser from the logged time ([`stats.js`](admin/worklog/stats.js)).
 - **Timesheets**: every generated or imported sheet, to download, regenerate from the log, or delete.
 - **Import past timesheets**: reads filled-in sheets with the same cell map, adds their days to the log and keeps the
   files. If a sheet's header dates don't match its days, the file name (`Timesheet 4-16 to 4-30`) or the days decide.

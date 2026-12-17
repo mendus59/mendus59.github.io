@@ -74,3 +74,33 @@
 .wl-time select { flex: 1 1 0; min-width: 0; }
 .wl-form select.wl-invalid { border-color: #b3261e; outline: 2px solid #b3261e; outline-offset: 0; background: rgb(179 38 30 / 0.06); }
 @media (prefers-color-scheme: dark) { .wl-form select.wl-invalid { border-color: #f2b8b5; outline-color: #f2b8b5; } }
+
+/* Stats. One-series charts use the site's first validated chart color (same as the finance and career pages). */
+:root { --wl-s1: #257de0; --wl-grid: #e7e7e7; --wl-axis: #8a8f8c; --wl-up: #2f6f4f; --wl-down: #b5482b; }
+@media (prefers-color-scheme: dark) { :root { --wl-s1: #338ced; --wl-grid: #303030; --wl-axis: #9ba39f; --wl-up: #6fbf8f; --wl-down: #e8846a; } }
+.wl-h, .panel h2.wl-h { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.wl-sub { margin-top: 18px !important; }
+.wl-stats-pick { margin: 0 0 14px; }
+.wl-stats-pick select { width: auto; }
+.wl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.wl-tile { background: var(--chip); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.wl-tile span { display: block; font-size: 0.8rem; font-weight: 600; }
+.wl-tile b { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.wl-tile small { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+.wl-up { color: var(--wl-up); }
+.wl-down { color: var(--wl-down); }
+.wl-note { font-size: 0.82rem; color: var(--muted); margin: 6px 0 0; }
+.wl-chart { position: relative; }
+.wl-chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+.wl-chart .wl-grid { stroke: var(--wl-grid); stroke-width: 1; }
+.wl-chart .wl-axis { fill: var(--wl-axis); font-size: 11px; }
+.wl-chart .wl-val { fill: var(--text); font-size: 11px; font-weight: 600; }
+.wl-chart .wl-bar { fill: var(--wl-s1); }
+.wl-chart .wl-bar-dim { opacity: 0.35; }
+.wl-chart .wl-hit { fill: transparent; }
+.wl-chart .wl-col { cursor: default; outline: none; }
+.wl-chart .wl-col:hover .wl-hit, .wl-chart .wl-col:focus .wl-hit { fill: var(--chip); opacity: 0.6; }
+.wl-chart .wl-avg { stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.6; }
+.wl-chart .wl-avg-label { fill: var(--muted); font-size: 11px; }
+.wl-tip { position: absolute; transform: translate(-50%, -100%); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 0.82rem; white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / 0.12); pointer-events: none; z-index: 2; }
+.wl-table tfoot th { border-top: 2px solid var(--border); border-bottom: 0; color: var(--text); text-transform: none; letter-spacing: 0; font-size: 0.92rem; }
