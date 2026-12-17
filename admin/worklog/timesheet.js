@@ -372,6 +372,13 @@ export function sessionHours(start, end) {
   return Math.round((d / 60) * 100) / 100;
 }
 
+// Work that starts after midnight but before 3 AM belongs to the night before: a session typed as Dec 4, 1–2 AM is
+// logged on Dec 3. workDay(calendarDate, start) gives the day it counts toward; calendarDay() goes back.
+export const DAY_START = "03:00";
+export const lateNight = (start) => !!start && start < DAY_START;
+export const workDay = (date, start) => (lateNight(start) ? addDays(date, -1) : date);
+export const calendarDay = (date, start) => (lateNight(start) ? addDays(date, 1) : date);
+
 // "14:30" → "2:30 PM"
 export function clock12(t) {
   if (!t) return "";
@@ -379,11 +386,12 @@ export function clock12(t) {
   return `${h % 12 || 12}:${t.slice(3, 5)} ${h < 12 ? "AM" : "PM"}`;
 }
 
-// Do two sessions on the same day overlap? (Sessions past midnight count up to 24:00.)
+// Do two sessions on the same work day overlap? A work day runs 3 AM to 3 AM.
 export function overlaps(a, b) {
   if (!a.start || !a.end || !b.start || !b.end) return false;
   const span = (x) => {
-    const s = +x.start.slice(0, 2) * 60 + +x.start.slice(3, 5);
+    let s = +x.start.slice(0, 2) * 60 + +x.start.slice(3, 5);
+    if (lateNight(x.start)) s += 1440; // after midnight: the end of the work day, not its start
     return [s, s + sessionHours(x.start, x.end) * 60];
   };
   const [s1, e1] = span(a);
@@ -428,7 +436,7 @@ export function parseLines(text, year = todayIso().slice(0, 4)) {
       }).replace(/(^|\s)(and|&)(?=\s|$)/gi, " "),
     );
     if (ranges.length) {
-      for (const r of ranges) out.push({ date, start: r.start, end: r.end, hours: sessionHours(r.start, r.end), note });
+      for (const r of ranges) out.push({ date: workDay(date, r.start), start: r.start, end: r.end, hours: sessionHours(r.start, r.end), note });
       continue;
     }
     const h = /(\d+(?:\.\d+)?)\s*(?:h\b|hrs?\b|hours?\b)/i.exec(rest) || /(?:^|\s)(\d+(?:\.\d+)?)(?=\s|$)/.exec(rest);
