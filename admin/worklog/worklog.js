@@ -25,9 +25,10 @@ import {
   clock12,
   overlaps,
 } from "./timesheet.js";
+import { statsHtml, bindCharts } from "./stats.js";
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["log", "sheets", "gigs", "import"];
+const VIEWS = ["log", "sheets", "stats", "gigs", "import"];
 const MAX_FILE = 700000; // bytes; base64 of this stays well under Firestore's 1 MiB per doc
 const state = { user: null, data: null, editing: null, entryFilter: "open", importRows: [], paste: null };
 
@@ -548,6 +549,28 @@ function renderSheets() {
   );
 }
 
+// ---------- Stats view ----------
+
+function renderStats() {
+  const el = $("stats");
+  const gig = state.statsGig && gigById(state.statsGig) ? state.statsGig : "all";
+  const entries = state.data.entries.filter((e) => gigById(e.gig) && (gig === "all" || e.gig === gig));
+  const gigPicker =
+    gigs().length > 1
+      ? `<label>Gig <select id="stats-gig"><option value="all">All gigs</option>${gigs().map((g) => `<option value="${g.id}" ${g.id === gig ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>`
+      : "";
+  el.innerHTML = statsHtml({ entries, year: state.statsYear || "", today: todayIso(), gigPicker });
+  bindCharts(el);
+  $("stats-year")?.addEventListener("change", (ev) => {
+    state.statsYear = ev.target.value;
+    renderStats();
+  });
+  $("stats-gig")?.addEventListener("change", (ev) => {
+    state.statsGig = ev.target.value;
+    renderStats();
+  });
+}
+
 // ---------- Gigs & templates view ----------
 
 function gigForm(g) {
@@ -873,7 +896,7 @@ function route() {
   if (!state.user) return;
   let v = location.hash.slice(1);
   if (!VIEWS.includes(v)) v = gigs().length ? "log" : "gigs";
-  ({ log: renderLog, sheets: renderSheets, gigs: renderGigs, import: renderImport })[v]();
+  ({ log: renderLog, sheets: renderSheets, stats: renderStats, gigs: renderGigs, import: renderImport })[v]();
   show(v);
 }
 
