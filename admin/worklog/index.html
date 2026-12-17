@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <!-- Logged time and timesheet files live only in owner-only Firestore docs; this page talks to Google sign-in and
+       Firestore and nothing else. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' data:; style-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <base href="../../">
+  <title>Work Log</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/styles.css">
+  <link rel="stylesheet" href="admin/admin.css">
+  <link rel="stylesheet" href="admin/worklog/worklog.css">
+  <script type="module" src="admin/nav.js"></script>
+  <script type="module" src="admin/worklog/worklog.js"></script>
+</head>
+<body>
+  <nav class="admin-nav" aria-label="Admin">
+    <div class="wrap admin-nav-inner">
+      <a class="admin-nav-home" href="./">← patmendus.com</a>
+      <div class="admin-nav-links">
+        <a href="admin/#dashboard" data-nav="dashboard">Dashboard</a>
+        <a href="admin/#projects" data-nav="projects">Projects</a>
+        <a href="admin/apps/" data-nav="apps">Application Metrics</a>
+        <a href="admin/finance/" data-nav="finance">Finance</a>
+        <a href="admin/gmail/" data-nav="gmail">Gmail</a>
+        <a href="admin/career/" data-nav="career">Professional Development</a>
+        <a href="admin/worklog/" data-nav="worklog">Work Log</a>
+        <a href="admin/vault/" data-nav="vault">Documents</a>
+      </div>
+      <button id="signout" class="btn btn-sm" type="button" hidden>Sign out</button>
+    </div>
+  </nav>
+  <header class="site-header admin-header">
+    <div class="wrap">
+      <h1>Work Log</h1>
+      <p class="tagline">Contract hours, logged daily and turned into the next timesheet in one click.</p>
+      <nav id="tabs" class="admin-tabs" aria-label="Work Log sections" hidden>
+        <a href="admin/worklog/#log" data-view="log">Log time</a>
+        <a href="admin/worklog/#sheets" data-view="sheets">Timesheets</a>
+        <a href="admin/worklog/#gigs" data-view="gigs">Gigs &amp; templates</a>
+        <a href="admin/worklog/#import" data-view="import">Import past timesheets</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap wl">
+    <section id="gate" class="panel" hidden>
+      <p id="gate-loading" class="muted">Loading…</p>
+      <div id="gate-signin" hidden>
+        <h2>Sign in</h2>
+        <p>Only Pat's Google account can open this page.</p>
+        <div class="btn-row"><button id="google-signin" class="btn btn-primary" type="button">Sign in with Google</button></div>
+      </div>
+      <div id="gate-denied" hidden>
+        <h2>This account can't open this page</h2>
+        <p>Signed in as <strong id="gate-email"></strong>.</p>
+        <div class="btn-row"><button id="gate-signout" class="btn" type="button">Use another account</button></div>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+    </section>
+
+    <div id="log" class="wl-grid" hidden></div>
+    <div id="sheets" class="wl-grid" hidden></div>
+    <div id="gigs" class="wl-grid" hidden></div>
+    <div id="import" class="wl-grid" hidden></div>
+  </main>
+</body>
+</html>

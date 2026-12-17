@@ -138,6 +138,8 @@ sets them up the first time.
   and settings. See [Finance dashboard](#finance-dashboard).
 - **Gmail** ([`/admin/gmail/`](https://patmendus.com/admin/gmail/)): unsubscribe from promotions and/or notifications,
   archive or trash old clutter, find big emails, and a daily receipt scan for the finance tab. See [Gmail tools](#gmail-tools).
+- **Work Log** ([`/admin/worklog/`](https://patmendus.com/admin/worklog/)): contracting gigs, their timesheet
+  templates, daily time, and one-click timesheets. See [Work Log](#work-log).
 
 Editing the project list needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
 this repository with **Contents: Read and write**. It is pasted once, saved in the owner-only Firestore doc
@@ -226,6 +228,28 @@ saves free FRED series (Freddie Mac PMMS, Optimal Blue rate indexes, DGS10, DGS2
   `private/fin_receipts`; the finance dashboard matches them to charges by amount and date and uses the items for
   categories. Needs the Gmail API enabled, the Firebase web OAuth client's ID saved on the page's Setup tab, and its
   secret in the `GMAIL_CLIENT_SECRET` repository secret. The Setup tab lists the steps.
+
+## Work Log
+
+[`/admin/worklog/`](https://patmendus.com/admin/worklog/) keeps contract hours and fills in the timesheet template for
+each pay period. Nothing about the work lives in this repository: gigs, logged time and timesheet records are in the
+owner-only Firestore doc `private/worklog`, each uploaded template in `private/worklog_t_<id>` and every generated or
+imported timesheet in `private/worklog_f_<id>` (the .xlsx as base64, so it can be downloaded again).
+
+- **Gigs & templates**: add a company, your name as it goes on the sheet, the period style (half or full month, or
+  2 or 4 weeks) and a default task, then upload its blank .xlsx template. The template's task rows are read from it.
+  The cell map (which cells hold the name, dates, totals and day columns) defaults to the current template's layout and can
+  be changed per template.
+- **Log time**: date, hours, task and an optional note, or paste lines from notes (`2026-12-16 3.5h ...`). The top
+  panel shows the next timesheet's short and long period with the hours in each; **Generate** fills the template and
+  downloads it. Each worked day gets its own column with its date; hours land on the row whose label matches the
+  task. Totals are rewritten as formulas and Excel recalculates on open.
+- **Timesheets**: every generated or imported sheet, to download, regenerate from the log, or delete.
+- **Import past timesheets**: reads filled-in sheets with the same cell map, adds their days to the log and keeps the
+  files. If a sheet's header dates don't match its days, the file name (`Timesheet 4-16 to 4-30`) or the days decide.
+
+The .xlsx handling ([`admin/worklog/xlsx.js`](admin/worklog/xlsx.js), [`zip.js`](admin/worklog/zip.js)) edits
+the sheet's XML in place with the browser's own compression streams, so formatting survives and no library is needed.
 
 ## App status & usage
 
