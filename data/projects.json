@@ -1140,8 +1140,8 @@
     "tagline": "Convert raster images or typed text into detailed SVG vector graphics, and straighten and color-correct photos of artwork, entirely in the browser.",
     "description": [
       "Traces each color layer with a built-in Potrace implementation into smooth Bezier curves, with no AI and nothing uploaded.",
-      "Presets for photos, logos, small text and icons, line art and pixel art, with up to 128 colors.",
-      "Traces tiny, low-resolution text cleanly by upscaling it, dropping anti-aliasing blends and refining edges against the original pixels.",
+      "Cuts out part of an image with freehand, polygon or magnetic lasso tools and makes everything else transparent.",
+      "Presets for photos, logos, line art, pixel art and tiny low-resolution text, with up to 128 colors.",
       "Turns typed text into vector outlines, finds the closest font to an image of lettering, and builds a new font (.otf) from it.",
       "Splits the result into layers by color, shape, size or similar objects, and downloads any layer as an SVG.",
       "Straightens a photo of framed art from four clicked corners and corrects its color from a chart in the shot, saved as a full-resolution JPEG."
