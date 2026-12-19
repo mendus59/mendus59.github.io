@@ -1,66 +1,50 @@
-// Adds one extra header link for the site owner. Does nothing (no network, no storage writes) for everyone else.
+// Public pages: shows an "Admin" header link in the owner's browser only. The admin lives on its own origin
+// (https://admin.patmendus.com), so nothing here can see its sign-in. Instead, signing in there drops a harmless
+// flag into this site's localStorage through assets/owner-flag.html (and signing out removes it). The flag grants
+// nothing: anyone who sets it by hand just sees a link to a sign-in page only the owner can pass.
+// It also forgets the admin's old sign-in from before the move, if this browser still holds it.
 import { FIREBASE_CONFIG } from "./firebase-config.js";
 
-const DB = "firebaseLocalStorageDb";
-const STORE = "firebaseLocalStorage";
-const [PATH, LABEL] = ["L2FkbWluLw==", "QWRtaW4="].map(atob);
+const FLAG = "owner.adminLink";
+const ADMIN = "https://admin.patmendus.com/admin/";
 
-// Reads the saved Firebase session for this site's project, if the browser has one. Only opens the database
-// when it already exists, so a visitor's browser is left untouched.
-async function savedUser(apiKey) {
-  if (!indexedDB.databases) return null;
-  const dbs = await indexedDB.databases();
-  if (!dbs.some((d) => d.name === DB)) return null;
+function addLink() {
+  if (localStorage.getItem(FLAG) !== "1") return;
+  const nav = document.querySelector(".header-links");
+  if (!nav || nav.querySelector(`a[href="${ADMIN}"]`)) return;
+  const a = document.createElement("a");
+  a.href = ADMIN;
+  a.textContent = "Admin";
+  nav.append(a);
+}
+
+// The pre-move admin kept its Firebase session on this origin. Delete only that key; the project apps that also
+// use Firebase keep their own sign-ins.
+async function forgetOldSession() {
+  if (!FIREBASE_CONFIG || !indexedDB.databases) return;
+  if (!(await indexedDB.databases()).some((d) => d.name === "firebaseLocalStorageDb")) return;
   const db = await new Promise((ok, fail) => {
-    const req = indexedDB.open(DB);
+    const req = indexedDB.open("firebaseLocalStorageDb");
     req.onsuccess = () => ok(req.result);
     req.onerror = () => fail(req.error);
   });
   try {
-    if (!db.objectStoreNames.contains(STORE)) return null;
-    const entry = await new Promise((ok, fail) => {
-      const req = db.transaction(STORE, "readonly").objectStore(STORE).get(`firebase:authUser:${apiKey}:[DEFAULT]`);
-      req.onsuccess = () => ok(req.result);
-      req.onerror = () => fail(req.error);
+    if (!db.objectStoreNames.contains("firebaseLocalStorage")) return;
+    await new Promise((ok) => {
+      const tx = db.transaction("firebaseLocalStorage", "readwrite");
+      tx.objectStore("firebaseLocalStorage").delete(`firebase:authUser:${FIREBASE_CONFIG.apiKey}:[DEFAULT]`);
+      tx.oncomplete = tx.onerror = tx.onabort = () => ok();
     });
-    return entry?.value ?? null;
   } finally {
     db.close();
   }
 }
 
-async function idToken(user, apiKey) {
-  const t = user.stsTokenManager ?? {};
-  if (t.accessToken && t.expirationTime > Date.now() + 60_000) return t.accessToken;
-  if (!t.refreshToken) return null;
-  const res = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: t.refreshToken }),
-  });
-  return res.ok ? (await res.json()).id_token : null;
-}
-
-// The Firestore rules let only the owner read private/*; 404 means allowed but the doc is missing.
-async function isOwner(token, projectId) {
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/private/tools?mask.fieldPaths=updatedAt`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  return res.ok || res.status === 404;
-}
-
-async function main() {
-  if (!FIREBASE_CONFIG) return;
-  const { apiKey, projectId } = FIREBASE_CONFIG;
-  const user = await savedUser(apiKey);
-  if (!user) return;
-  const token = await idToken(user, apiKey);
-  if (!token || !(await isOwner(token, projectId))) return;
-  const nav = document.querySelector(".header-links");
-  if (!nav || nav.querySelector(`a[href="${PATH}"]`)) return;
-  const a = document.createElement("a");
-  a.href = PATH;
-  a.textContent = LABEL;
-  nav.append(a);
-}
-
-main().catch(() => {});
+try {
+  addLink();
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith("wxClim:")) localStorage.removeItem(k);
+  }
+} catch {}
+forgetOldSession().catch(() => {});

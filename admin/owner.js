@@ -17,7 +17,32 @@ export async function initOwner(onUser) {
   ]);
   const a = app.initializeApp(FIREBASE_CONFIG);
   fb = { auth: auth.getAuth(a), db: fs.getFirestore(a), authApi: auth, fs };
-  auth.onAuthStateChanged(fb.auth, onUser);
+  auth.onAuthStateChanged(fb.auth, (user) => {
+    setPublicAdminLink(!!user);
+    return onUser(user);
+  });
+}
+
+// Tells patmendus.com (a different origin) to show or hide its "Admin" header link, through a hidden frame of
+// assets/owner-flag.html. Only a yes/no flag crosses over; the sign-in itself never leaves this origin.
+const PUBLIC_SITE = "https://patmendus.com";
+function setPublicAdminLink(on) {
+  const want = on ? "1" : "0";
+  if (sessionStorage.getItem("owner.linkSent") === want) return;
+  if (!/^https:\/\/admin\.patmendus\.com$/.test(location.origin)) return;
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = `${PUBLIC_SITE}/assets/owner-flag.html`;
+  const done = (event) => {
+    if (event.origin !== PUBLIC_SITE || event.data !== "owner-link:done") return;
+    sessionStorage.setItem("owner.linkSent", want);
+    window.removeEventListener("message", done);
+    frame.remove();
+  };
+  window.addEventListener("message", done);
+  frame.onload = () => frame.contentWindow.postMessage(on ? "owner-link:on" : "owner-link:off", PUBLIC_SITE);
+  setTimeout(() => frame.remove(), 15000);
+  document.body.append(frame);
 }
 
 export function signInWithGoogle() {
