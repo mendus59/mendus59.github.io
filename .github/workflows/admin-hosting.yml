@@ -33,7 +33,7 @@ jobs:
         run: node scripts/admin-hosting/deploy.mjs
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          HOSTING_SITE: ${{ vars.ADMIN_HOSTING_SITE || 'personal-website-fde71' }}
+          HOSTING_SITE: ${{ vars.ADMIN_HOSTING_SITE || 'personalwebsiteprivate' }}
       - name: Switch patmendus.com/admin/ to redirects once the new address is live
         env:
           GH_TOKEN: ${{ github.token }}
