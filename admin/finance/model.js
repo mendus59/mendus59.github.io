@@ -812,12 +812,18 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   // Household spending (personal + joint) by detailed category for each complete month, for the Cost of living tab.
   const hhKeys = dataMonths.filter((k) => k < curKey).slice(1).slice(-24); // the first synced month may be partial
   const hhMap = new Map(hhKeys.map((k) => [k, {}]));
+  const hhTop = {}; // category code -> merchant -> total over those months (the tab shows what's behind each row)
   for (const t of [...persSpend, ...jointSpend]) {
     const cats = hhMap.get(t.d.slice(0, 7));
     const c = t.c2 || t.c1 || "OTHER";
-    if (cats) cats[c] = r2((cats[c] || 0) + t.amt);
+    if (!cats) continue;
+    cats[c] = r2((cats[c] || 0) + t.amt);
+    const m = (hhTop[c] ||= {});
+    const n = t.m || t.n || "?";
+    m[n] = (m[n] || 0) + t.amt;
   }
-  const household = { months: hhKeys.map((k) => ({ key: k, cats: hhMap.get(k) })) };
+  const top = Object.fromEntries(Object.entries(hhTop).map(([c, m]) => [c, Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => [n, r2(v)])]));
+  const household = { months: hhKeys.map((k) => ({ key: k, cats: hhMap.get(k) })), top };
 
   return {
     version: 1,

@@ -12,7 +12,8 @@ import { analyze, project, grantsOf, vestSchedule } from "./comp-calc.js";
 import { withDefaults as careerDefaults, currentPay } from "../career/career-calc.js";
 import { LEVELS } from "../career/extract.js";
 import { formsFor } from "./taxes.js";
-import { CATS, mySpending, place, zipToPlace, zipOf, classes, oesFor, wagePct, wageAt, LEVEL_PCT, typical, sizeGroup, incomeGroup, evaluatePlace, rankPlaces, SORTS, TIERS, stateAbbr, taxes } from "./col-calc.js";
+import { marketRates } from "./refi-calc.js";
+import { CATS, prettyCode, mySpending, place, zipToPlace, zipOf, classes, oesFor, wagePct, wageAt, LEVEL_PCT, typical, sizeGroup, incomeGroup, evaluatePlace, rankPlaces, SORTS, TIERS, stateAbbr, taxes } from "./col-calc.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const money0 = (n) => (n == null || !Number.isFinite(n) ? "—" : (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n)).toLocaleString("en-US"));
@@ -31,19 +32,20 @@ const today = () => new Date().toLocaleDateString("en-CA");
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monLabel = (k) => `${MON[+k.slice(5, 7) - 1]} ${k.slice(0, 4)}`;
 
-const state = { loaded: false, data: null, zips: null, doc: {}, comp: null, finMarket: null, profile: null, err: "" };
+const state = { open: null, loaded: false, data: null, zips: null, doc: {}, comp: null, finMarket: null, profile: null, err: "" };
 const DEFAULTS = { size: 2, months: 12, occ: "151252", payMode: "local", partnerMode: "scale", standing: "actual", sort: "ratio", minPop: 250000, region: "", show: 25, perCsa: false, metroOnly: true };
 
 async function load() {
-  const [data, zips, doc, comp, finMarket, profile] = await Promise.all([
+  const [data, zips, doc, comp, finMarket, profile, rates] = await Promise.all([
     fetch("admin/finance/col-data.json").then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Couldn't load the cost-of-living data (HTTP ${r.status}).`)))),
     fetch("admin/finance/col-zip.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
     readJsonDoc("fin_col").catch(() => null),
     readJsonDoc("fin_comp").catch(() => null),
     readJsonDoc("fin_market").catch(() => null),
     readJsonDoc("career_profile").catch(() => null),
+    readJsonDoc("fin_rates").catch(() => null),
   ]);
-  Object.assign(state, { data, zips, doc: doc || {}, comp, finMarket, profile: careerDefaults(profile), loaded: true });
+  Object.assign(state, { data, zips, doc: doc || {}, comp, finMarket, profile: careerDefaults(profile), rates, loaded: true });
 }
 let saveTimer = null;
 function save() {
@@ -113,7 +115,7 @@ function gather(ctx) {
   const partnerName = cfg.names?.partnerShort || cfg.names?.partner || "Partner";
   if (D.partner !== undefined && D.partner !== "") (inc.partner = +D.partner), (from.partner = "what you typed here");
   else if (hint?.amount) (inc.partner = hint.amount), (from.partner = `your ${hint.year} return: its wages less your employer's W-2s`);
-  const spend = mySpending(snap?.household, +D.months || 12);
+  const spend = mySpending(snap?.household, +D.months || 12, D.map || {});
   return { D, code, zip, own, inc, from, spend, hint, partnerName, status: cfg.taxProfile?.status || "mfj", cur, level: state.profile.level, years: state.profile.years };
 }
 
@@ -194,6 +196,28 @@ function payPanel(g, home, homeEval) {
     <p class="fin-note">${esc(data.sources.oes)}. ${home.oes?.[occ] ? `${(home.oes[occ][0] || 0).toLocaleString("en-US")} people work in this occupation in the ${esc(home.short)} metro.` : "The metro has no estimate for this occupation, so the state's is shown."}</p></div>`;
 }
 
+// What buying the median home there would cost a month today: 20% down, a 30-year loan at today's rate, plus the
+// census owners' taxes and insurance (owner costs without a mortgage, less typical utilities).
+function buyNow(p) {
+  const data = state.data;
+  const rate = marketRates(state.rates || {}).c30 || null;
+  const value = p?.acs?.home;
+  if (!value || !rate) return null;
+  const r = rate.rate / 100 / 12,
+    n = 360,
+    loan = value * 0.8;
+  const pi = (loan * r) / (1 - (1 + r) ** -n);
+  const util = (data.ce.all.UTILS / 12) * ((p.rpp?.[3] || 100) / 100);
+  const ti = Math.max(0, (p.acs.ownFree || 0) - util);
+  return { value, rate, pi, ti, total: pi + ti };
+}
+function buyToday(home, g) {
+  const b = buyNow(home);
+  const housing = g.spend.monthly.housing || 0;
+  const median = home.acs?.ownMtg;
+  return `<p class="fin-note"><b>Housing, read with care:</b> "Typical here" is the census median that ${esc(home.short)} owners with a mortgage pay (${money0(median)} with utilities); most of those loans were taken out years ago at lower prices and rates.${b ? ` Buying the median ${short(b.value)} home there today with 20% down at ${b.rate.rate.toFixed(2)}% (30-year) would cost about <b>${money0(b.total)}</b> a month (${money0(b.pi)} principal and interest, ${money0(b.ti)} taxes and insurance), against your ${money0(housing)}.` : ""}</p>`;
+}
+
 function spendPanel(g, home, cl) {
   const data = state.data;
   const my = g.spend.monthly;
@@ -217,12 +241,21 @@ function spendPanel(g, home, cl) {
       ${rows
         .map((c) => {
           const m = my[c.key] || 0;
-          return `<tr><td>${esc(c.name)}${c.note ? ` <span class="muted col-q" title="${esc(c.note)}">ⓘ</span>` : ""}</td><td>${money0(m)}</td><td class="viz-barcell">${bar(m / top, c.name, `You ${money0(m)} · typical ${money0(t[c.key])}`)}</td><td>${money0(t[c.key])}</td>${diff(m, t[c.key])}<td>${money0(ti[c.key])}</td>${diff(m, ti[c.key])}<td>${money0(ts[c.key])}</td><td>${money0(tu[c.key])}</td></tr>`;
+          const open = state.open === c.key;
+          const codes = Object.entries(g.spend.codes[c.key] || {}).filter(([, v]) => Math.abs(v) >= 0.5).sort((a, b) => b[1] - a[1]);
+          const name = codes.length ? `<button type="button" class="linkish col-open" data-cat="${c.key}" aria-expanded="${open}">${esc(c.name)}</button>` : esc(c.name);
+          const detail = open
+            ? `<tr class="col-drill"><td colspan="9">${c.note ? `<p class="muted fin-sub">${esc(c.note)}</p>` : ""}<table class="viz-tbl"><tr><th>Bank category</th><th>Per month</th><th>Biggest payees (whole period)</th><th>Count it as</th></tr>${codes
+                .map(([code, v]) => `<tr><td>${esc(prettyCode(code))}</td><td>${money0(v)}</td><td class="muted">${(g.spend.top[code] || []).slice(0, 4).map(([n, a]) => `${esc(n)} ${short(a)}`).join(" · ") || "—"}</td><td><select class="col-map" data-code="${esc(code)}">${CATS.map((x) => `<option value="${x.key}"${x.key === c.key ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></td></tr>`)
+                .join("")}</table>${Object.keys(g.D.map || {}).some((k) => codes.some(([code]) => code === k)) ? `<p class="fin-note">Some of these were moved here by you. <button type="button" class="linkish col-unmap" data-cat="${c.key}">Put them back</button></p>` : ""}</td></tr>`
+            : "";
+          return `<tr><td>${name}${c.note ? ` <span class="muted col-q" title="${esc(c.note)}">ⓘ</span>` : ""}</td><td>${money0(m)}</td><td class="viz-barcell">${bar(m / top, c.name, `You ${money0(m)} · typical ${money0(t[c.key])}`)}</td><td>${money0(t[c.key])}</td>${diff(m, t[c.key])}<td>${money0(ti[c.key])}</td>${diff(m, ti[c.key])}<td>${money0(ts[c.key])}</td><td>${money0(tu[c.key])}</td></tr>${detail}`;
         })
         .join("")}
       <tr class="tot"><td>Total (comparable categories)</td><td>${money0(myTot)}</td><td></td><td>${money0(tot(t))}</td>${diff(myTot, tot(t))}<td>${money0(tot(ti))}</td>${diff(myTot, tot(ti))}<td>${money0(tot(ts))}</td><td>${money0(tot(tu))}</td></tr>
     </table></div>
-    <p class="fin-note">Per month. Green: more than 10% under; red: more than 10% over. ${esc(data.sources.ce)}; ${esc(data.sources.rpp)}; ${esc(data.sources.acs)}. Spending your bank data can't see (payroll deductions like health insurance and 401(k), cash) isn't in "You".</p></div>`;
+    ${buyToday(home, g)}
+    <p class="fin-note">Per month. Click a category to see which bank categories and payees are in it and move any that are in the wrong row. Green: more than 10% under; red: more than 10% over. ${esc(data.sources.ce)}; ${esc(data.sources.rpp)}; ${esc(data.sources.acs)}. Spending your bank data can't see (payroll deductions like health insurance and 401(k), cash) isn't in "You".</p></div>`;
 }
 
 function inputsPanel(g, home, cl) {
@@ -418,6 +451,16 @@ function wire(root, g, set, draw, ctx) {
       set({ [k]: v === "" ? undefined : Math.max(0, +v) });
     };
   });
+  root.querySelectorAll(".col-open").forEach((b) => (b.onclick = () => ((state.open = state.open === b.dataset.cat ? null : b.dataset.cat), draw())));
+  root.querySelectorAll(".col-map").forEach((sel) => (sel.onchange = () => set({ map: { ...(state.doc.map || {}), [sel.dataset.code]: sel.value } })));
+  root.querySelectorAll(".col-unmap").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const map = { ...(state.doc.map || {}) };
+        for (const code of Object.keys(map)) if (map[code] === b.dataset.cat) delete map[code];
+        set({ map });
+      }),
+  );
   const reset = $("colReset");
   if (reset)
     reset.onclick = () => {
