@@ -226,11 +226,11 @@ function spendPanel(g, home, cl) {
   const ts = typical(data, home, sizeGroup(g.D.size), g.own);
   const tu = typical(data, { rpp: data.us.rpp, acs: data.us.acs }, "all", g.own);
   const rows = CATS.filter((c) => (my[c.key] || 0) > 0.5 || t[c.key]);
-  const top = Math.max(...rows.flatMap((c) => [my[c.key] || 0, t[c.key] || 0, ti[c.key] || 0]));
+  const top = Math.max(1, ...rows.flatMap((c) => [my[c.key] || 0, t[c.key] || 0, ti[c.key] || 0]));
   const diff = (a, b) => (b ? `<td class="${a > b * 1.1 ? "neg" : a < b * 0.9 ? "pos" : ""}">${a >= b ? "+" : "−"}${Math.round(Math.abs((a / b - 1) * 100))}%</td>` : "<td class='muted'>—</td>");
   const comparable = rows.filter((c) => t[c.key] != null && !c.skip);
   const tot = (o) => sum(comparable.map((c) => o[c.key] || 0));
-  const myTot = tot(my);
+  const myTot = tot(my) - sum(comparable.map((c) => g.spend.loans?.[c.key] || 0));
   const months = g.spend.months;
   const incLabel = { i0: "under $15k", i15: "$15k–$30k", i30: "$30k–$40k", i40: "$40k–$50k", i50: "$50k–$70k", i70: "$70k–$100k", i100: "$100k–$150k", i150: "$150k–$200k", i200: "$200k+" }[incomeGroup(cl.income)];
   return `<div class="panel"><h2 class="fin-h">Your spending vs typical households in ${esc(home.short)}</h2>
@@ -240,7 +240,8 @@ function spendPanel(g, home, cl) {
       <tr><th>Category</th><th>You</th><th></th><th>Typical here</th><th>vs typical</th><th>Earning ${esc(incLabel)} here</th><th>vs them</th><th>${g.D.size}-person here</th><th>U.S. typical</th></tr>
       ${rows
         .map((c) => {
-          const m = my[c.key] || 0;
+          const loan = g.spend.loans?.[c.key] || 0;
+          const m = (my[c.key] || 0) - loan; // compared part (loan payments aren't in the national averages)
           const open = state.open === c.key;
           const codes = Object.entries(g.spend.codes[c.key] || {}).filter(([, v]) => Math.abs(v) >= 0.5).sort((a, b) => b[1] - a[1]);
           const name = codes.length ? `<button type="button" class="linkish col-open" data-cat="${c.key}" aria-expanded="${open}">${esc(c.name)}</button>` : esc(c.name);
@@ -249,11 +250,12 @@ function spendPanel(g, home, cl) {
                 .map(([code, v]) => `<tr><td>${esc(prettyCode(code))}</td><td>${money0(v)}</td><td class="muted">${(g.spend.top[code] || []).slice(0, 4).map(([n, a]) => `${esc(n)} ${short(a)}`).join(" · ") || "—"}</td><td><select class="col-map" data-code="${esc(code)}">${CATS.map((x) => `<option value="${x.key}"${x.key === c.key ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></td></tr>`)
                 .join("")}</table>${Object.keys(g.D.map || {}).some((k) => codes.some(([code]) => code === k)) ? `<p class="fin-note">Some of these were moved here by you. <button type="button" class="linkish col-unmap" data-cat="${c.key}">Put them back</button></p>` : ""}</td></tr>`
             : "";
-          return `<tr><td>${name}${c.note ? ` <span class="muted col-q" title="${esc(c.note)}">ⓘ</span>` : ""}</td><td>${money0(m)}</td><td class="viz-barcell">${bar(m / top, c.name, `You ${money0(m)} · typical ${money0(t[c.key])}`)}</td><td>${money0(t[c.key])}</td>${diff(m, t[c.key])}<td>${money0(ti[c.key])}</td>${diff(m, ti[c.key])}<td>${money0(ts[c.key])}</td><td>${money0(tu[c.key])}</td></tr>${detail}`;
+          return `<tr><td>${name}${c.note ? ` <span class="muted col-q" title="${esc(c.note)}">ⓘ</span>` : ""}</td><td>${money0(m + loan)}${loan >= 0.5 ? `<br><small class="muted">${money0(loan)} loans</small>` : ""}</td><td class="viz-barcell">${bar((m + loan) / top, c.name, `You ${money0(m + loan)}${loan >= 0.5 ? ` (${money0(loan)} loan payments, not compared)` : ""} · typical ${money0(t[c.key])}`)}</td><td>${money0(t[c.key])}</td>${diff(m, t[c.key])}<td>${money0(ti[c.key])}</td>${diff(m, ti[c.key])}<td>${money0(ts[c.key])}</td><td>${money0(tu[c.key])}</td></tr>${detail}`;
         })
         .join("")}
       <tr class="tot"><td>Total (comparable categories)</td><td>${money0(myTot)}</td><td></td><td>${money0(tot(t))}</td>${diff(myTot, tot(t))}<td>${money0(tot(ti))}</td>${diff(myTot, tot(ti))}<td>${money0(tot(ts))}</td><td>${money0(tot(tu))}</td></tr>
     </table></div>
+    ${g.spend.loanAdded?.length ? `<p class="fin-note">Loan payments the rest of the dashboard files as transfers to your loan accounts are counted here: ${g.spend.loanAdded.map((k) => ({ LOAN_PAYMENTS_MORTGAGE_PAYMENT: "mortgage in Housing", LOAN_PAYMENTS_CAR_PAYMENT: "car loans in Cars", LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT: "student loans in Education" })[k]).join(", ")}.</p>` : ""}
     ${buyToday(home, g)}
     <p class="fin-note">Per month. Click a category to see which bank categories and payees are in it and move any that are in the wrong row. Green: more than 10% under; red: more than 10% over. ${esc(data.sources.ce)}; ${esc(data.sources.rpp)}; ${esc(data.sources.acs)}. Spending your bank data can't see (payroll deductions like health insurance and 401(k), cash) isn't in "You".</p></div>`;
 }
@@ -388,7 +390,7 @@ export async function renderCol(root, ctx, tip) {
   const cash = g.inc.base + g.inc.bonus;
   const actualPct = wagePct(oesFor(home, g.D.occ), cash);
   const pct = g.D.standing === "level" ? (level[0] + level[1]) / 2 : actualPct;
-  const me = { spend: g.spend.monthly, inc: g.inc, own: g.own, size: +g.D.size || 2, status: g.status, opts: { occ: g.D.occ, payMode: g.D.payMode, partnerMode: g.D.partnerMode, pct } };
+  const me = { spend: g.spend.monthly, loans: g.spend.loans, inc: g.inc, own: g.own, size: +g.D.size || 2, status: g.status, opts: { occ: g.D.occ, payMode: g.D.payMode, partnerMode: g.D.partnerMode, pct } };
   const homeEv = evaluatePlace(data, home, home, me);
   const cl = homeEv.cl;
   const region = g.D.region;

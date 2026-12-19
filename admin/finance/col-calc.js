@@ -25,11 +25,11 @@ export const CATS = [
   { key: "household", name: "Shopping & household goods", price: 1, ce: (d) => d.HKPGSUPP + d.HHFURNSH, re: /^(GENERAL_MERCHANDISE|HOME)/ },
   { key: "fun", name: "Entertainment, pets & subscriptions", price: 4, ce: (d) => d.ENTRTAIN + (d.READING || 0), re: /^ENTERTAINMENT/ },
   { key: "personal", name: "Personal care", price: 4, ce: (d) => d.PERSCARE, re: /^PERSONAL_CARE/ },
-  { key: "education", name: "Education & childcare", price: 4, ce: (d) => d.EDUCATN, re: /^GENERAL_SERVICES_(EDUCATION|CHILDCARE)/, note: "The national average is mostly college tuition paid by families with students, so it runs high for higher-income households and means little without kids in school. Daycare is counted under household operations in the survey, so it isn't in these averages." },
+  { key: "education", name: "Education & childcare", price: 4, ce: (d) => d.EDUCATN, re: /^(GENERAL_SERVICES_(EDUCATION|CHILDCARE)|LOAN_PAYMENTS_STUDENT_LOAN)/, note: "Student loan payments are counted here but left out of the comparison: the national survey doesn't count paying off loans as spending, and they cost the same wherever you live. The national average is mostly college tuition paid by families with students, so it runs high for higher-income households and means little without kids in school. Daycare is counted under household operations in the survey, so it isn't in these averages." },
   { key: "travel", name: "Travel", price: 0, ce: (d) => (d.OTHLODGE || 0) + d.PUBTRANS, re: /^TRAVEL/ },
   { key: "giving", name: "Gifts & donations", price: null, ce: (d) => d.CASHCONT, re: /^GOVERNMENT_AND_NON_PROFIT_DONATIONS/ },
   { key: "insurance", name: "Insurance (life, other)", price: null, ce: (d) => d.LIFEINSR, re: /^GENERAL_SERVICES_INSURANCE/, note: "Car and home insurance are counted in those categories in the national averages." },
-  { key: "debt", name: "Other loan payments", price: null, ce: null, re: /^LOAN_PAYMENTS/, note: "Student, personal and other loans: not living costs in the national survey, and the same wherever you live." },
+  { key: "debt", name: "Other loan payments", price: null, ce: null, re: /^LOAN_PAYMENTS/, note: "Personal and other loans: not living costs in the national survey, and the same wherever you live." },
   { key: "taxes", name: "Taxes & government fees", price: null, ce: null, re: /^(GOVERNMENT_AND_NON_PROFIT|BANK_FEES)/, skip: true, note: "Left out of the lifestyle cost: income taxes are worked out separately for each place." },
   { key: "other", name: "Everything else", price: 0, ce: (d) => d.MISC + (d.TOBACCO || 0), re: /./ },
 ];
@@ -43,7 +43,7 @@ const WORDS = [
   ["transport", /(^|_)AUTO|(^|_)CARS?($|_)|VEHICLE|(^|_)GAS($|_)|FUEL|TRANSPORT|PARKING|TOLL|RIDESHARE/],
   ["health", /MEDICAL|HEALTH|DOCTOR|DENTAL|PHARMAC|VISION|THERAP/],
   ["clothing", /CLOTH|APPAREL|SHOES/],
-  ["education", /EDUCATION|TUITION|SCHOOL|COLLEGE|UNIVERSITY|CHILD_?CARE|DAYCARE|COURSE|TRAINING/],
+  ["education", /EDUCATION|TUITION|SCHOOL|COLLEGE|UNIVERSITY|CHILD_?CARE|DAYCARE|COURSE|TRAINING|STUDENT/],
   ["fun", /SUBSCRIPT|STREAMING|ENTERTAIN|GAM(E|ING)|MUSIC|MOVIE|HOBB|(^|_)PETS?($|_)|BOOKS/],
   ["personal", /PERSONAL_CARE|HAIR|BEAUTY|GYM|FITNESS/],
   ["travel", /TRAVEL|HOTEL|FLIGHT|AIRLINE|VACATION|LODGING/],
@@ -72,16 +72,18 @@ export function mySpending(household, months = 12, map = {}) {
   const list = (household?.months || []).slice(-months);
   const out = Object.fromEntries(CATS.map((c) => [c.key, 0]));
   const codes = Object.fromEntries(CATS.map((c) => [c.key, {}]));
+  const loans = Object.fromEntries(CATS.map((c) => [c.key, 0])); // loan payments inside a row: same anywhere, not compared
   for (const m of list)
     for (const [code, amt] of Object.entries(m.cats || {})) {
       const k = catOf(code, map);
       out[k] += amt;
       codes[k][code] = (codes[k][code] || 0) + amt;
+      if (k !== "debt" && /STUDENT/.test(code)) loans[k] += amt;
     }
   const n = list.length || 1;
-  for (const k of Object.keys(out)) out[k] = Math.max(0, out[k] / n);
+  for (const k of Object.keys(out)) (out[k] = Math.max(0, out[k] / n)), (loans[k] = Math.max(0, Math.min(out[k], loans[k] / n)));
   for (const k of Object.keys(codes)) for (const c of Object.keys(codes[k])) codes[k][c] /= n;
-  return { monthly: out, months: list.map((m) => m.key), codes, top: household?.top || {} };
+  return { monthly: out, loans, months: list.map((m) => m.key), codes, top: household?.top || {}, loanAdded: household?.loanAdded || [] };
 }
 
 // ---------- places ----------
@@ -316,7 +318,8 @@ export function incomeThere(home, there, inc, opts) {
 // Lifestyle cost, taxes, class and leftover money for one place.
 export function evaluatePlace(data, home, there, me) {
   const ratios = priceRatios(home, there, me.own);
-  const monthly = Object.fromEntries(CATS.filter((c) => !c.skip).map((c) => [c.key, (me.spend[c.key] || 0) * ratios[c.key]]));
+  const fixed = me.loans || {};
+  const monthly = Object.fromEntries(CATS.filter((c) => !c.skip).map((c) => [c.key, ((me.spend[c.key] || 0) - (fixed[c.key] || 0)) * ratios[c.key] + (fixed[c.key] || 0)]));
   const cost = sum(Object.values(monthly)) * 12;
   const inc = incomeThere(home, there, me.inc, me.opts);
   const tx = taxes({ wages: inc.wages, partner: inc.partner, contract: inc.contract, other: inc.other, status: me.status, abbr: stateAbbr(there, data) });

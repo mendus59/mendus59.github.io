@@ -822,8 +822,51 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     const n = t.m || t.n || "?";
     m[n] = (m[n] || 0) + t.amt;
   }
-  const top = Object.fromEntries(Object.entries(hhTop).map(([c, m]) => [c, Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => [n, r2(v)])]));
-  const household = { months: hhKeys.map((k) => ({ key: k, cats: hhMap.get(k) })), top };
+  // Loan payments the spending rules skip (a payment paired with the linked loan account counts as a transfer, and
+  // some banks label it TRANSFER_OUT): mortgage, car and student loans are added back to their rows. The bank side
+  // first; else the payments recorded on the loan account itself. Payments filed as "other loan" are re-filed by payee.
+  const spentIds = new Set([...persSpend, ...jointSpend].map((t) => t.id));
+  const LOAN_KINDS = [
+    ["LOAN_PAYMENTS_MORTGAGE_PAYMENT", /mortgage|mtg\b|home ?loan|mr\.? ?cooper|rocket mortgage|loancare|dovenmuehle|cenlar|newrez|shellpoint|pennymac|freedom mortgage|lakeview loan|nationstar/i, /mortgage|home/i],
+    ["LOAN_PAYMENTS_CAR_PAYMENT", /auto ?loan|car ?loan|auto ?pay(ment)? (loan|fin)|motors? (finance|acceptance|credit)|subaru|toyota (financial|motor credit)|honda financial|american honda|nissan (motor acceptance|infiniti)|hyundai (motor )?finance|kia (motors )?finance|ford (motor )?credit|gm financial|ally (auto|financial)|capital one auto|carmax auto|santander consumer|chrysler capital|tesla (finance|lease)|vw credit|bmw financial|mercedes-benz financial|lexus financial|mazda financial|westlake/i, /auto|car|vehicle/i],
+    ["LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT", /student|nelnet|mohela|navient|aidvantage|edfinancial|great lakes|sallie mae|fedloan|dept of ed|department of education|earnest|sofi student/i, /student/i],
+  ];
+  const kindOf = (t) => (t.c2 === "LOAN_PAYMENTS_MORTGAGE_PAYMENT" || t.c2 === "LOAN_PAYMENTS_CAR_PAYMENT" || t.c2 === "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT" ? t.c2 : LOAN_KINDS.find(([, re]) => re.test(`${t.n} ${t.m || ""}`))?.[0] || null);
+  const loanAcctKind = (id) => {
+    const a = acct.get(id);
+    if (a?.type !== "loan") return null;
+    return LOAN_KINDS.find(([, , re]) => re.test(`${a.subtype || ""} ${a.name || ""}`))?.[0] || null;
+  };
+  // Spending already filed as a generic loan payment, re-filed by payee.
+  for (const t of [...persSpend, ...jointSpend]) {
+    const cats = hhMap.get(t.d.slice(0, 7));
+    const c = t.c2 || t.c1 || "OTHER";
+    if (!cats || !/^LOAN_PAYMENTS(_OTHER_PAYMENT|_PERSONAL_LOAN_PAYMENT)?$/.test(c)) continue;
+    const k = kindOf(t);
+    if (!k || k === c) continue;
+    cats[c] = r2(cats[c] - t.amt);
+    cats[k] = r2((cats[k] || 0) + t.amt);
+    const n = t.m || t.n || "?";
+    hhTop[c][n] -= t.amt;
+    (hhTop[k] ||= {})[n] = ((hhTop[k] ||= {})[n] || 0) + t.amt;
+  }
+  const loanAdded = [];
+  for (const [kind] of LOAN_KINDS) {
+    const bank = txs.filter((t) => t.amt > 0 && !spentIds.has(t.id) && ["personal", "joint"].includes(role(t.a)) && isBank(t.a) && t.c1 !== "INCOME" && !(t.c1 || "").startsWith("TRANSFER_IN") && kindOf(t) === kind);
+    const spent = [...persSpend, ...jointSpend].some((t) => kindOf(t) === kind);
+    const onLoan = txs.filter((t) => t.amt < 0 && loanAcctKind(t.a) === kind && role(t.a) !== "ignore" && !/interest|escrow refund|adjust|disburse/i.test(t.n || ""));
+    const list = bank.length || spent ? bank.map((t) => ({ d: t.d, amt: t.amt, n: t.m || t.n })) : onLoan.map((t) => ({ d: t.d, amt: -t.amt, n: accountLabel(acct.get(t.a), cfg) }));
+    if (list.length) loanAdded.push(kind);
+    for (const t of list) {
+      const cats = hhMap.get(t.d.slice(0, 7));
+      if (!cats) continue;
+      cats[kind] = r2((cats[kind] || 0) + t.amt);
+      const m = (hhTop[kind] ||= {});
+      m[t.n] = (m[t.n] || 0) + t.amt;
+    }
+  }
+  const top = Object.fromEntries(Object.entries(hhTop).map(([c, m]) => [c, Object.entries(m).filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, v]) => [n, r2(v)])]));
+  const household = { months: hhKeys.map((k) => ({ key: k, cats: hhMap.get(k) })), top, loanAdded };
 
   return {
     version: 1,
