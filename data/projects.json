@@ -1365,5 +1365,32 @@
       }
     ],
     "screenshot": "assets/screenshots/eulerlab.jpg"
+  },
+  {
+    "slug": "scoundrel",
+    "name": "Scoundrel",
+    "tagline": "An animated, browser-based version of Scoundrel, the single player rogue-like card game by Zach Gage and Kurt Bieg (original rules, PDF).",
+    "description": [],
+    "icon": "assets/icons/scoundrel.svg",
+    "skills": [
+      "JavaScript",
+      "GitHub Actions"
+    ],
+    "stack": [
+      "JavaScript",
+      "CSS",
+      "HTML"
+    ],
+    "links": [
+      {
+        "label": "Open Scoundrel",
+        "url": "https://patmendus.com/scoundrel/",
+        "primary": true
+      },
+      {
+        "label": "Source",
+        "url": "https://github.com/mendus59/scoundrel"
+      }
+    ]
   }
 ]
