@@ -304,3 +304,6 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #col .col-form label { min-width: 0; }
 #col .col-method p { margin: 0 0 8px; }
 #col details > summary { cursor: pointer; }
+#col .col-drill > td { background: color-mix(in srgb, var(--text) 4%, transparent); padding: 10px 12px; }
+#col .col-drill .viz-tbl td:first-child, #col .col-drill .viz-tbl th:first-child, #col .col-drill .viz-tbl td:nth-child(3) { text-align: left; white-space: normal; }
+#col .col-drill select { width: auto; padding: 3px 6px; font-size: 0.85rem; }

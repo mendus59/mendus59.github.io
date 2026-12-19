@@ -25,7 +25,7 @@ export const CATS = [
   { key: "household", name: "Shopping & household goods", price: 1, ce: (d) => d.HKPGSUPP + d.HHFURNSH, re: /^(GENERAL_MERCHANDISE|HOME)/ },
   { key: "fun", name: "Entertainment, pets & subscriptions", price: 4, ce: (d) => d.ENTRTAIN + (d.READING || 0), re: /^ENTERTAINMENT/ },
   { key: "personal", name: "Personal care", price: 4, ce: (d) => d.PERSCARE, re: /^PERSONAL_CARE/ },
-  { key: "education", name: "Education & childcare", price: 4, ce: (d) => d.EDUCATN, re: /^GENERAL_SERVICES_(EDUCATION|CHILDCARE)/ },
+  { key: "education", name: "Education & childcare", price: 4, ce: (d) => d.EDUCATN, re: /^GENERAL_SERVICES_(EDUCATION|CHILDCARE)/, note: "The national average is mostly college tuition paid by families with students, so it runs high for higher-income households and means little without kids in school. Daycare is counted under household operations in the survey, so it isn't in these averages." },
   { key: "travel", name: "Travel", price: 0, ce: (d) => (d.OTHLODGE || 0) + d.PUBTRANS, re: /^TRAVEL/ },
   { key: "giving", name: "Gifts & donations", price: null, ce: (d) => d.CASHCONT, re: /^GOVERNMENT_AND_NON_PROFIT_DONATIONS/ },
   { key: "insurance", name: "Insurance (life, other)", price: null, ce: (d) => d.LIFEINSR, re: /^GENERAL_SERVICES_INSURANCE/, note: "Car and home insurance are counted in those categories in the national averages." },
@@ -33,22 +33,55 @@ export const CATS = [
   { key: "taxes", name: "Taxes & government fees", price: null, ce: null, re: /^(GOVERNMENT_AND_NON_PROFIT|BANK_FEES)/, skip: true, note: "Left out of the lifestyle cost: income taxes are worked out separately for each place." },
   { key: "other", name: "Everything else", price: 0, ce: (d) => d.MISC + (d.TOBACCO || 0), re: /./ },
 ];
-export const catOf = (code) => CATS.find((c) => c.re.test(code || "OTHER")).key;
+const PLAID = ["BANK_FEES", "ENTERTAINMENT", "FOOD_AND_DRINK", "GENERAL_MERCHANDISE", "GENERAL_SERVICES", "GOVERNMENT_AND_NON_PROFIT", "HOME_IMPROVEMENT", "INCOME", "LOAN_PAYMENTS", "MEDICAL", "PERSONAL_CARE", "RENT_AND_UTILITIES", "TRANSFER_IN", "TRANSFER_OUT", "TRANSPORTATION", "TRAVEL"];
+// Your own categories (rules, per-charge picks, Amazon items) aren't Plaid codes: file them by the words in their name.
+const WORDS = [
+  ["housing", /MORTGAGE|(^|_)RENT($|_)|HOA|HOUSING|PROPERTY_TAX|ESCROW|HOME_(IMPROVEMENT|REPAIR|MAINTENANCE|INSURANCE)/],
+  ["utilities", /UTILIT|ELECTRIC|(^|_)POWER|WATER|SEWER|GARBAGE|TRASH|INTERNET|PHONE|CELL|CABLE|WIRELESS/],
+  ["groceries", /GROCER|SUPERMARKET/],
+  ["dining", /DINING|RESTAURANT|FAST_FOOD|COFFEE|TAKE_?OUT|DOORDASH|FOOD/],
+  ["transport", /(^|_)AUTO|(^|_)CARS?($|_)|VEHICLE|(^|_)GAS($|_)|FUEL|TRANSPORT|PARKING|TOLL|RIDESHARE/],
+  ["health", /MEDICAL|HEALTH|DOCTOR|DENTAL|PHARMAC|VISION|THERAP/],
+  ["clothing", /CLOTH|APPAREL|SHOES/],
+  ["education", /EDUCATION|TUITION|SCHOOL|COLLEGE|UNIVERSITY|CHILD_?CARE|DAYCARE|COURSE|TRAINING/],
+  ["fun", /SUBSCRIPT|STREAMING|ENTERTAIN|GAM(E|ING)|MUSIC|MOVIE|HOBB|(^|_)PETS?($|_)|BOOKS/],
+  ["personal", /PERSONAL_CARE|HAIR|BEAUTY|GYM|FITNESS/],
+  ["travel", /TRAVEL|HOTEL|FLIGHT|AIRLINE|VACATION|LODGING/],
+  ["giving", /GIFT|DONAT|CHARIT|CHURCH|TITHE/],
+  ["insurance", /INSURANCE/],
+  ["debt", /LOAN|DEBT/],
+  ["taxes", /(^|_)TAX|FEES?($|_)/],
+  ["household", /HOUSEHOLD|SHOPPING|AMAZON|MERCHANDISE|(^|_)HOME($|_)|FURNI/],
+];
+// Which row a bank category code counts in. map: your own choices (code -> row key) from the tab.
+export function catOf(code, map = {}) {
+  const c = String(code || "OTHER").replace(/_AMAZON$/, "") || "OTHER";
+  if (map[code] && CATS.some((x) => x.key === map[code])) return map[code];
+  if (PLAID.some((p) => c === p || c.startsWith(p + "_"))) return CATS.find((x) => x.re.test(c)).key;
+  return WORDS.find(([, re]) => re.test(c))?.[0] || "other";
+}
+export const prettyCode = (code) => {
+  const c = String(code || "OTHER");
+  const p = PLAID.find((x) => c.startsWith(x + "_"));
+  const nice = (s) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ").replace(/ and /g, " & ");
+  return p ? `${nice(p)}: ${nice(c.slice(p.length + 1)).toLowerCase()}` : nice(c);
+};
 
 // Average monthly household spending per category over the last `months` complete months (snapshot.household).
-export function mySpending(household, months = 12) {
+export function mySpending(household, months = 12, map = {}) {
   const list = (household?.months || []).slice(-months);
   const out = Object.fromEntries(CATS.map((c) => [c.key, 0]));
   const codes = Object.fromEntries(CATS.map((c) => [c.key, {}]));
   for (const m of list)
     for (const [code, amt] of Object.entries(m.cats || {})) {
-      const k = catOf(code);
+      const k = catOf(code, map);
       out[k] += amt;
       codes[k][code] = (codes[k][code] || 0) + amt;
     }
   const n = list.length || 1;
   for (const k of Object.keys(out)) out[k] = Math.max(0, out[k] / n);
-  return { monthly: out, months: list.map((m) => m.key), codes };
+  for (const k of Object.keys(codes)) for (const c of Object.keys(codes[k])) codes[k][c] /= n;
+  return { monthly: out, months: list.map((m) => m.key), codes, top: household?.top || {} };
 }
 
 // ---------- places ----------
