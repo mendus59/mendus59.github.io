@@ -1,6 +1,6 @@
 // The admin moved to its own origin, https://admin.patmendus.com, so the project sites on patmendus.com can't reach
-// its sign-in. pages.yml swaps this file in for assets/nav.js and for every old /admin/ page once the new address
-// is live. It forgets the admin's old Firebase sign-in on this origin (only the admin's key: the project apps keep
+// its sign-in. pages.yml serves this file from every old /admin/ page once the new address
+// is live (the old /admin/ pages only). It forgets the admin's old Firebase sign-in on this origin (only the admin's key: the project apps keep
 // their own sign-ins), drops the weather cache that held a location, and sends old admin links to the new address.
 import { FIREBASE_CONFIG } from "./firebase-config.js";
 
