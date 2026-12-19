@@ -1,0 +1,45 @@
+# Public statistics for the Cost of living tab (/admin/finance/#col): BEA price levels, Census incomes and housing,
+# BLS wages and spending. Nothing personal goes in or out. Runs each December (after the fall releases) and on demand,
+# and commits admin/finance/col-data.json and col-zip.json when they change; the admin deploy picks them up.
+name: Cost of living data
+
+on:
+  schedule:
+    - cron: "17 14 20 12 *" # Dec 20, about 6 AM Pacific
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: col-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'mendus59/mendus59.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: node scripts/finance/col-data.mjs
+      - name: Commit
+        run: |
+          git add admin/finance/col-data.json admin/finance/col-zip.json
+          if git diff --cached --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh cost-of-living data"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            sleep 5
+          done

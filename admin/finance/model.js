@@ -809,9 +809,20 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const carryKey = cfg.carrySince === "none" ? "none" : cfg.carrySince || ledgerKeys[0];
   const avgLabel = avgKeys.length ? `${label(avgKeys[0])}–${label(avgKeys.at(-1))}` : "—";
   const synced = raw.syncedAt ? new Date(raw.syncedAt) : now;
+  // Household spending (personal + joint) by detailed category for each complete month, for the Cost of living tab.
+  const hhKeys = dataMonths.filter((k) => k < curKey).slice(1).slice(-24); // the first synced month may be partial
+  const hhMap = new Map(hhKeys.map((k) => [k, {}]));
+  for (const t of [...persSpend, ...jointSpend]) {
+    const cats = hhMap.get(t.d.slice(0, 7));
+    const c = t.c2 || t.c1 || "OTHER";
+    if (cats) cats[c] = r2((cats[c] || 0) + t.amt);
+  }
+  const household = { months: hhKeys.map((k) => ({ key: k, cats: hhMap.get(k) })) };
+
   return {
     version: 1,
     live: true,
+    household,
     asOf: synced.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
     rate,
     owed,

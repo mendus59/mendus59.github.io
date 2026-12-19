@@ -199,6 +199,17 @@ and plan live in `private/fin_refi`. The workflow's "Rate data" step (`scripts/f
 saves free FRED series (Freddie Mac PMMS, Optimal Blue rate indexes, DGS10, DGS2, DFF, T5YIE, CPI, UNRATE) to
 `private/fin_rates`. No keys needed.
 
+**Cost of living tab** (`#col`): what class the household is in and where its lifestyle goes furthest. It reads the
+house's address in Settings (ZIP → metro), pay from the Compensation tab, contract and other income and household
+spending (`snapshot.household`, by Plaid category) from the bank sync, the last 1040 and W-2s, and the level from
+Professional Development; it asks only for household size and the partner's income. Class follows Pew Research
+(two-thirds to twice the median, incomes sized to 3 people): locally against the metro median, nationally after
+dividing by the metro's price level. Spending is compared with BLS Consumer Expenditure averages priced for the metro;
+every metro is ranked by lifestyle cost ÷ take-home pay, with pay moved to the same percentile of that metro's wages
+for the occupation (`col-calc.js`, `col.js`). Choices live in `private/fin_col`. The public data is committed as
+`admin/finance/col-data.json` and `col-zip.json`, built by `scripts/finance/col-data.mjs` (BEA, Census, BLS; no keys)
+and refreshed each December by the "Cost of living data" workflow.
+
 ### Finance setup
 
 1. Plaid: create an account at [dashboard.plaid.com](https://dashboard.plaid.com/), request Production access, and add

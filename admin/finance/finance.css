@@ -277,3 +277,30 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 .key.key-line { background: var(--text); height: 3px; width: 14px; vertical-align: 3px; }
 .key.nw-key-est { background: var(--viz-s1); opacity: 0.5; }
 #nwTrend .viz-legend { flex-wrap: wrap; }
+
+/* Cost of living tab (col.js) */
+#col { --col-0: #b5482b; --col-1: #d08a3a; --col-2: #8fa84a; --col-3: #3a9a6a; --col-4: #2f7fbf; --col-5: #5b5bd6; }
+@media (prefers-color-scheme: dark) { #col { --col-0: #e8846a; --col-1: #e0a84f; --col-2: #b5c96a; --col-3: #6fbf8f; --col-4: #6aaee8; --col-5: #9a9af0; } }
+#col .col-tier { color: var(--accent); }
+#col .col-class { min-width: 0; }
+#col .col-scale { display: block; width: 100%; height: 18px; margin: 6px 0 2px; }
+#col .col-b0 { fill: var(--col-0); } #col .col-b1 { fill: var(--col-1); } #col .col-b2 { fill: var(--col-2); }
+#col .col-b3 { fill: var(--col-3); } #col .col-b4 { fill: var(--col-4); } #col .col-b5 { fill: var(--col-5); }
+#col .col-scale rect[class^="col-b"] { opacity: 0.55; }
+#col .col-mark { fill: var(--text); }
+#col .col-scale-k { display: grid; grid-template-columns: 19.05fr 9.52fr 14.29fr 14.29fr 28.57fr 14.29fr; font-size: 0.72rem; color: var(--muted); margin-bottom: 6px; }
+#col .col-scale-k span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#col .fin-pill[class*="col-p"] { color: #fff; }
+#col .col-p0 { background: var(--col-0); } #col .col-p1 { background: var(--col-1); } #col .col-p2 { background: var(--col-2); }
+#col .col-p3 { background: var(--col-3); } #col .col-p4 { background: var(--col-4); } #col .col-p5 { background: var(--col-5); }
+@media (prefers-color-scheme: dark) { #col .fin-pill[class*="col-p"] { color: #111; } }
+#col .col-rank tr.col-home td { background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
+#col .col-rank tr.viz-click { cursor: pointer; }
+#col .col-rank tr.viz-click:hover td, #col .col-rank tr.viz-click:focus td { background: color-mix(in srgb, var(--text) 6%, transparent); }
+#col .col-rank td:nth-child(2), #col .col-rank th:nth-child(2), #col .col-spend td:first-child, #col .col-spend th:first-child { text-align: left; }
+#col .col-rank small { font-weight: 400; }
+#col .col-banner { border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); padding: 10px 14px; border-radius: 8px; margin: 10px 0 14px; line-height: 1.5; }
+#col .col-q { cursor: help; }
+#col .col-form label { min-width: 0; }
+#col .col-method p { margin: 0 0 8px; }
+#col details > summary { cursor: pointer; }

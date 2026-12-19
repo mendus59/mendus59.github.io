@@ -46,9 +46,9 @@ const TABLES = {
   },
 };
 const RATES = [0.1, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37];
-const tableFor = (y) => TABLES[y] || TABLES[Math.max(...Object.keys(TABLES).map(Number).filter((k) => k <= y))] || TABLES[2025];
+export const tableFor = (y) => TABLES[y] || TABLES[Math.max(...Object.keys(TABLES).map(Number).filter((k) => k <= y))] || TABLES[2025];
 
-function bracketTax(income, tops) {
+export function bracketTax(income, tops) {
   let tax = 0,
     lo = 0;
   for (let i = 0; i < RATES.length; i++) {
