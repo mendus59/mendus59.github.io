@@ -32,6 +32,7 @@ import { renderSettings } from "./settings.js";
 import { readJsonDoc, runAndWait, githubToken } from "./sync.js";
 import { renderComp } from "./comp.js";
 import { renderRefi } from "./refi.js";
+import { renderCol } from "./col.js";
 import { renderPerformance, forgetHoldings } from "./investments.js";
 
 const $ = (id) => document.getElementById(id);
@@ -633,7 +634,7 @@ async function saveSnapshot(text) {
 // ---------- views & sign-in ----------
 
 function show(view) {
-  for (const id of ["gate", "dash", "spending", "accounts", "networth", "investments", "week", "plan", "taxes", "comp", "refi", "update"]) $(id).hidden = id !== view;
+  for (const id of ["gate", "dash", "spending", "accounts", "networth", "investments", "week", "plan", "taxes", "comp", "refi", "col", "update"]) $(id).hidden = id !== view;
   $("tabs").hidden = view === "gate";
   for (const a of $("tabs").querySelectorAll("a")) {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -643,7 +644,7 @@ function show(view) {
 
 function route() {
   if (!state.user) return;
-  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#investments": "investments", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp", "#refi": "refi" }[location.hash] || "dash";
+  const view = { "#settings": "update", "#update": "update", "#spending": "spending", "#accounts": "accounts", "#networth": "networth", "#investments": "investments", "#week": "week", "#plan": "plan", "#taxes": "taxes", "#comp": "comp", "#refi": "refi", "#col": "col" }[location.hash] || "dash";
   if (view === "update") {
     $("importText").value = "";
     $("manual").open = !state.live && !state.raw;
@@ -657,6 +658,10 @@ function route() {
     // Works before any bank is linked too; uses the linked mortgage, manual house loan and 1098s when there are any.
     show("refi");
     renderRefi($("refi"), refiCtx(), tipAttrs);
+  } else if (view === "col") {
+    // Uses the bank data when it's there; works from typed-in numbers without it.
+    show("col");
+    renderCol($("col"), refiCtx(), tipAttrs);
   } else if (view !== "dash") {
     show(view); // visible first, so charts can measure their width
     renderTab(view);
