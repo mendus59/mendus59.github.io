@@ -1,6 +1,6 @@
 # New tab → dashboard
 
-A tiny browser extension that opens <https://patmendus.com/admin/#dashboard> in every new tab. It asks for no
+A tiny browser extension that opens <https://admin.patmendus.com/admin/#dashboard> in every new tab. It asks for no
 permissions and reads nothing.
 
 **Chrome, Edge or Brave**

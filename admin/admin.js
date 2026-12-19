@@ -264,7 +264,7 @@ async function loadFeatured() {
   $("featured-status").textContent = "Loading…";
   try {
     const [projects, doc] = await Promise.all([
-      fetch("data/projects.json", { cache: "no-store" }).then((r) => r.json()),
+      fetch("https://patmendus.com/data/projects.json", { cache: "no-store" }).then((r) => r.json()),
       owner.readDoc("public", "featured"),
     ]);
     const visible = projects.filter((p) => !p.hidden);

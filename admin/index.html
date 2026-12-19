@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com https://archive-api.open-meteo.com https://api.weather.gov; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://patmendus.com https://api.github.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com https://archive-api.open-meteo.com https://api.weather.gov; frame-src https://*.firebaseapp.com https://accounts.google.com; img-src 'self' https: data: blob:; style-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/ https://apis.google.com; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <base href="../">
   <title>Admin</title>
@@ -18,7 +18,7 @@
 <body>
   <nav class="admin-nav" aria-label="Admin">
     <div class="wrap admin-nav-inner">
-      <a class="admin-nav-home" href="./">← patmendus.com</a>
+      <a class="admin-nav-home" href="https://patmendus.com/">← patmendus.com</a>
       <div class="admin-nav-links">
         <a href="admin/#dashboard" data-nav="dashboard">Dashboard</a>
         <a href="admin/#projects" data-nav="projects">Projects</a>
@@ -35,7 +35,7 @@
   <header class="site-header admin-header">
     <div class="wrap">
       <h1>Admin</h1>
-      <p class="tagline">Dashboard, featured apps and the project list for <a href="./">the public site</a>.</p>
+      <p class="tagline">Dashboard, featured apps and the project list for <a href="https://patmendus.com/">the public site</a>.</p>
     </div>
   </header>
 
@@ -49,7 +49,7 @@
         <p>The admin uses a Firebase project for Google sign-in. Firestore's rules, not this page, decide who gets in.</p>
         <ol class="steps">
           <li>In the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">Firebase console</a>, add a project (for example <code>patmendus-site</code>, no Analytics).</li>
-          <li>Build → Authentication → Get started → Google → Enable. Then Settings → Authorized domains → add <code>patmendus.com</code>.</li>
+          <li>Build → Authentication → Get started → Google → Enable. Then Settings → Authorized domains → add <code>admin.patmendus.com</code>.</li>
           <li>Build → Firestore Database → Create database (production mode).</li>
           <li>Project settings → Your apps → Web (<code>&lt;/&gt;</code>) → register, and copy the <code>firebaseConfig</code> values into <code>assets/firebase-config.js</code>.</li>
         </ol>
@@ -82,7 +82,7 @@
       <div class="toolbar">
         <p id="featured-status" class="muted" role="status"></p>
       </div>
-      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="./">the projects page</a>, in the order listed here, and stay in their category below too. Saving updates the live page right away.</p>
+      <p class="muted">Choose exactly three. They show as large cards at the top of <a href="https://patmendus.com/">the projects page</a>, in the order listed here, and stay in their category below too. Saving updates the live page right away.</p>
       <ol id="featured-picks" class="rows"></ol>
       <details id="featured-more" class="featured-more">
         <summary>Pick a different app</summary>

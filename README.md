@@ -110,7 +110,9 @@ since a removed card comes back on the next run.
 
 ## Admin panel
 
-[`/admin/`](https://patmendus.com/admin/) opens with **Sign in with Google**. Every admin page shares one nav bar pinned to the top (`.admin-nav` in each page, marked by
+**Where the admin is served (since Dec 2026):** from Firebase Hosting at https://admin.patmendus.com, its own origin, so none of the project sites on patmendus.com/<repo>/ can read its sign-in. `.github/workflows/admin-hosting.yml` publishes `admin/`, `assets/` and `data/` there (`scripts/admin-hosting/deploy.mjs`, no npm packages; the service account needs the Firebase Hosting Admin role) with frame-blocking, HSTS and no-sniff headers. Once that address answers, `pages.yml` publishes redirects in place of the old patmendus.com/admin/ pages and swaps `assets/nav.js` for `assets/admin-moved.js`, which forgets the admin's old sign-in on patmendus.com.
+
+[`/admin/`](https://admin.patmendus.com/admin/) opens with **Sign in with Google**. Every admin page shares one nav bar pinned to the top (`.admin-nav` in each page, marked by
 [`admin/nav.js`](admin/nav.js)); to add a page, add a link there on each admin page. Access is enforced by Firebase, not by
 the page: [`admin/firestore.rules`](admin/firestore.rules) lets only the owner's account (by UID) read private data or
 change the featured picks. The web config in [`assets/firebase-config.js`](assets/firebase-config.js) is public by
@@ -134,11 +136,11 @@ sets them up the first time.
   "Keep the summary in sync with the project's README" to write them by hand instead. Publishing makes one commit to
   `main` through the GitHub API, which redeploys the site.
 
-- **Finance** ([`/admin/finance/`](https://patmendus.com/admin/finance/)): contract income target, spending, accounts
+- **Finance** ([`/admin/finance/`](https://admin.patmendus.com/admin/finance/)): contract income target, spending, accounts
   and settings. See [Finance dashboard](#finance-dashboard).
-- **Gmail** ([`/admin/gmail/`](https://patmendus.com/admin/gmail/)): unsubscribe from promotions and/or notifications,
+- **Gmail** ([`/admin/gmail/`](https://admin.patmendus.com/admin/gmail/)): unsubscribe from promotions and/or notifications,
   archive or trash old clutter, find big emails, and a daily receipt scan for the finance tab. See [Gmail tools](#gmail-tools).
-- **Work Log** ([`/admin/worklog/`](https://patmendus.com/admin/worklog/)): contracting gigs, their timesheet
+- **Work Log** ([`/admin/worklog/`](https://admin.patmendus.com/admin/worklog/)): contracting gigs, their timesheet
   templates, daily time, and one-click timesheets. See [Work Log](#work-log).
 
 Editing the project list needs a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new) limited to
@@ -200,12 +202,12 @@ saves free FRED series (Freddie Mac PMMS, Optimal Blue rate indexes, DGS10, DGS2
 ### Finance setup
 
 1. Plaid: create an account at [dashboard.plaid.com](https://dashboard.plaid.com/), request Production access, and add
-   `https://patmendus.com/admin/finance/link.html` under Developers → API → Allowed redirect URIs.
+   `https://admin.patmendus.com/admin/finance/link.html` under Developers → API → Allowed redirect URIs.
 2. Firebase console → Project settings → Service accounts → **Generate new private key**.
 3. This repo → Settings → Secrets and variables → Actions:
    - Secrets: `PLAID_CLIENT_ID`, `PLAID_SECRET`, `FIREBASE_SERVICE_ACCOUNT` (the whole key file's JSON).
    - Variables: `PLAID_ENV` (`production` or `sandbox`; default production), `PLAID_REDIRECT_URI`
-     (`https://patmendus.com/admin/finance/link.html`).
+     (`https://admin.patmendus.com/admin/finance/link.html`).
    - Optional secret `RENTCAST_API_KEY` (free plan at [app.rentcast.io](https://app.rentcast.io/app/api)): estimates the value
      of a manual "House or property" account from its address, at most once a month per home.
    - Optional secrets `COINBASE_API_KEY_NAME` and `COINBASE_API_PRIVATE_KEY`: a read-only (View) ECDSA API key from
@@ -231,7 +233,7 @@ saves free FRED series (Freddie Mac PMMS, Optimal Blue rate indexes, DGS10, DGS2
 
 ## Work Log
 
-[`/admin/worklog/`](https://patmendus.com/admin/worklog/) keeps contract hours and fills in the timesheet template for
+[`/admin/worklog/`](https://admin.patmendus.com/admin/worklog/) keeps contract hours and fills in the timesheet template for
 each pay period. Nothing about the work lives in this repository: gigs, logged time and timesheet records are in the
 owner-only Firestore doc `private/worklog`, each uploaded template in `private/worklog_t_<id>` and every generated or
 imported timesheet in `private/worklog_f_<id>` (the .xlsx as base64, so it can be downloaded again).
