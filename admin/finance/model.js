@@ -196,7 +196,17 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
         (isBank(o.a) || isBank(t.a)) && o.c1 !== "INCOME" &&
         [t, o].some((x) => (x.c1 || "").startsWith("TRANSFER") || /transfer|xfer|tfr|overdraft|sweep/i.test(`${x.n} ${x.m || ""}`)),
     );
-    if (twin) {
+    if (twin && acct.get(twin.a)?.type === "loan" && isBank(t.a)) {
+      // A payment on a mortgage, car or student loan: the loan account's side is the transfer, but the payment
+      // itself is a real cost (unlike a credit card payment, whose charges are already counted). Keep it as
+      // spending, filed as a loan payment of the loan's kind.
+      used.add(twin.id).add(t.id);
+      moved.add(twin.id);
+      const la = acct.get(twin.a);
+      const kind = /mortgage|home/i.test(`${la.subtype || ""} ${la.name || ""}`) ? "MORTGAGE_PAYMENT" : /auto|car|vehicle/i.test(`${la.subtype || ""} ${la.name || ""}`) ? "CAR_PAYMENT" : /student/i.test(`${la.subtype || ""} ${la.name || ""}`) ? "STUDENT_LOAN_PAYMENT" : "OTHER_PAYMENT";
+      // Only a bank-assigned transfer or generic label is re-filed; a category you picked or a rule set stays.
+      if (!t.c1 || t.c1.startsWith("TRANSFER") || t.c2 === "LOAN_PAYMENTS_OTHER_PAYMENT") Object.assign(t, { c1: "LOAN_PAYMENTS", c2: `LOAN_PAYMENTS_${kind}` });
+    } else if (twin) {
       used.add(twin.id).add(t.id);
       moved.add(twin.id).add(t.id);
     }

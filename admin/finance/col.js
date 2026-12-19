@@ -255,7 +255,7 @@ function spendPanel(g, home, cl) {
         .join("")}
       <tr class="tot"><td>Total (comparable categories)</td><td>${money0(myTot)}</td><td></td><td>${money0(tot(t))}</td>${diff(myTot, tot(t))}<td>${money0(tot(ti))}</td>${diff(myTot, tot(ti))}<td>${money0(tot(ts))}</td><td>${money0(tot(tu))}</td></tr>
     </table></div>
-    ${g.spend.loanAdded?.length ? `<p class="fin-note">Loan payments the rest of the dashboard files as transfers to your loan accounts are counted here: ${g.spend.loanAdded.map((k) => ({ LOAN_PAYMENTS_MORTGAGE_PAYMENT: "mortgage in Housing", LOAN_PAYMENTS_CAR_PAYMENT: "car loans in Cars", LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT: "student loans in Education" })[k]).join(", ")}.</p>` : ""}
+    ${g.spend.loanAdded?.length ? `<p class="fin-note">Loan payments that only showed up as transfers are counted here: ${g.spend.loanAdded.map((k) => ({ LOAN_PAYMENTS_MORTGAGE_PAYMENT: "mortgage in Housing", LOAN_PAYMENTS_CAR_PAYMENT: "car loans in Cars", LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT: "student loans in Education" })[k]).join(", ")}.</p>` : ""}
     ${buyToday(home, g)}
     <p class="fin-note">Per month. Click a category to see which bank categories and payees are in it and move any that are in the wrong row. Green: more than 10% under; red: more than 10% over. ${esc(data.sources.ce)}; ${esc(data.sources.rpp)}; ${esc(data.sources.acs)}. Spending your bank data can't see (payroll deductions like health insurance and 401(k), cash) isn't in "You".</p></div>`;
 }
