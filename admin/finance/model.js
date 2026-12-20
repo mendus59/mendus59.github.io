@@ -6,6 +6,7 @@ import { estimateManual, netWorth, isDebtKind } from "./networth.js";
 import { categorize, EXCLUDED, processorOf, receiptSeries, KNOWN_YEARLY } from "./categorize.js";
 import { unusualCharges, balanceSwings } from "./outliers.js";
 import { insights, addMonthsDay, tagOf } from "./insights.js";
+import { cashOnHand } from "./cash.js";
 
 export const DEFAULT_CONFIG = {
   rate: 50, // contract hourly rate
@@ -40,6 +41,7 @@ export const DEFAULT_CONFIG = {
   swingMin: 500, // smallest balance swing to flag, in dollars
   swingPct: 10, // ...and as a share of the balance
   spendingScope: "household", // household (personal + joint) | personal | joint | all
+  cashAccounts: null, // account ids counted as cash on hand; null: every personal and joint bank account
   manual: [], // accounts Plaid can't reach: [{ id, name, institution?, kind, balance, asOf, apr?, payment?, paymentsLeft?, dueDay?, match? }]
 };
 
@@ -792,6 +794,21 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     today,
   });
 
+  // ---- cash on hand (Overview): the accounts picked in cfg.cashAccounts, else every personal and joint bank account ----
+  const cash = cashOnHand({
+    accounts: visible,
+    manual: manualAccounts,
+    balances: raw.balances || {},
+    txs,
+    cfg,
+    role: (a) => roleOf(a, cfg),
+    label: (a) => accountLabel(a, cfg),
+    typeOf,
+    bal: bankBalance,
+    overridden: (a) => !!cfg.roles[a.id]?.bal && cfg.roles[a.id].bal !== "auto",
+    today,
+  });
+
   // ---- weekly summary, cash forecast, subscription audit, taxes, investments ----
   const extra = insights({
     cfg, today, txs, raw, role, acct, isBank, typeOf, bankBalance, label: (a) => accountLabel(a, cfg), pretty,
@@ -948,6 +965,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     jointDeposits,
     manualAccounts,
     netWorth: nw,
+    cash,
     weekly: extra.weekly,
     forecast: extra.forecast,
     subAudit: extra.subAudit,
