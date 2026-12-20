@@ -34,6 +34,7 @@ import { renderComp } from "./comp.js";
 import { renderRefi } from "./refi.js";
 import { renderCol } from "./col.js";
 import { renderPerformance, forgetHoldings } from "./investments.js";
+import { renderCash } from "./cash.js";
 
 const $ = (id) => document.getElementById(id);
 const PREFS = "finance-prefs";
@@ -306,6 +307,16 @@ function render() {
   t += `<tr class="tot"><td>Total</td><td colspan="${cm.length}"></td>${cell(money(tAvg))}${cell(money(tCur))}${cell(signed(tCur - tAvg), tCur - tAvg > 0 ? "neg" : "pos")}${cell(money(c.projTotal))}</tr>`;
   $("catTbl").innerHTML = t;
   $("catNotes").innerHTML = [s.categories?.sub, ...(s.categories?.notes || [])].filter(Boolean).map((n) => `<li>${esc(n)}</li>`).join("");
+
+  // Cash on hand
+  renderCash($("cashPanel"), s.cash, {
+    monthly: c.houseAvg,
+    tip: tipAttrs,
+    save: async (ids) => {
+      await saveConfig({ ...state.cfg, cashAccounts: ids });
+      render();
+    },
+  });
 
   // Emergency funds
   const out = s.outlook || {};

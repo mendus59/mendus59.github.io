@@ -307,3 +307,17 @@ ul.fin-note, .fin-note ul { padding-left: 18px; }
 #col .col-drill > td { background: color-mix(in srgb, var(--text) 4%, transparent); padding: 10px 12px; }
 #col .col-drill .viz-tbl td:first-child, #col .col-drill .viz-tbl th:first-child, #col .col-drill .viz-tbl td:nth-child(3) { text-align: left; white-space: normal; }
 #col .col-drill select { width: auto; padding: 3px 6px; font-size: 0.85rem; }
+
+/* Cash on hand (cash.js) */
+.cash-tiles { margin: 14px 0 4px; }
+.cash-tbl td:last-child, .cash-tbl th:last-child { text-align: right; }
+.cash-tbl { width: 100%; }
+.cash-tbl td:first-child { white-space: normal; }
+.cash-tbl td .muted { font-size: 0.8rem; margin-left: 4px; }
+.cash-choose { margin-top: 12px; }
+.cash-choose summary { cursor: pointer; font-size: 0.9rem; }
+.cash-picks { display: grid; gap: 6px; margin: 10px 0; }
+.cash-pick { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; }
+.cash-pick input { width: auto; margin: 0; }
+.cash-pick .muted { font-size: 0.8rem; }
+.cash-amt { font-variant-numeric: tabular-nums; }
