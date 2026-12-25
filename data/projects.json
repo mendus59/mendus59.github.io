@@ -402,9 +402,9 @@
     "tagline": "Turn a solo guitar recording into classical guitar sheet music you can play back, check against the original and edit, all in the browser.",
     "description": [
       "Transcribe an audio or MP4 video file (all of it or a chosen part), a YouTube video played in the page, or your microphone into classical guitar notation.",
-      "When a video shows tablature on screen, it is read and joined with the sound, so notes, strings, frets and barlines follow the tab.",
-      "Scores are engraved like a published edition: the key found by ear and its signature, notation over tablature, two voices, fingerings, string numbers, barres and chord names.",
-      "Play the score with a moving cursor, tempo control, looping, metronome and count-in, or hear the original recording in step with it.",
+      "When a video shows tablature or the player's hands, they are read and joined with the sound, so strings, frets and fingerings follow them.",
+      "Scores are engraved like a published edition, with notation over tablature, two voices, fingerings, barres and chord names.",
+      "Select a measure to see the fretting hand on the fingerboard, and play the score with a cursor, tempo control and looping, or in step with the recording.",
       "Check every written note against the recording, and compare the arrangement with the composer's original score to find missing melody notes and stray ones.",
       "Edit any note, rhythm or fingering, write a new score, or import MusicXML or Guitar Pro; sign in to save scores and export to PDF, MIDI or Guitar Pro."
     ],
