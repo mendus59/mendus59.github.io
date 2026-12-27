@@ -692,10 +692,10 @@ function catChoices(present, custom = []) {
   return [...new Set([...plaid, ...custom, ...present, "Not spending"])].sort((a, b) => a.localeCompare(b));
 }
 
-function fmtDate(d) {
+function fmtDate(d, withYear = false) {
   if (!d) return "—";
   const t = new Date(`${d}T00:00:00`);
-  return isNaN(t) ? d : t.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return isNaN(t) ? d : t.toLocaleDateString("en-US", withYear ? { month: "short", year: "numeric" } : { month: "short", day: "numeric" });
 }
 
 // ---------- Accounts tab ----------
@@ -763,7 +763,7 @@ export function renderAccounts(root, snap, prefs, setPrefs) {
             .sort((a, b) => b.balance - a.balance)
             .map(
               (d) =>
-                `<tr><td>${esc(d.name)}${d.institution ? ` <span class="muted">· ${esc(d.institution)}</span>` : ""}</td>${cell(money(d.balance))}${cell(d.apr != null ? `${d.apr}%` : "—")}${cell(d.minPayment != null ? money(d.minPayment) : "—")}${cell(esc(fmtDate(d.due)))}${cell(d.left == null ? "—" : String(d.left))}${cell(d.payoff ? esc(fmtDate(d.payoff)) : "—")}</tr>`,
+                `<tr><td>${esc(d.name)}${d.institution ? ` <span class="muted">· ${esc(d.institution)}</span>` : ""}</td>${cell(money(d.balance))}${cell(d.apr != null ? `${d.apr}%` : "—")}${cell(d.minPayment != null ? money(d.minPayment) : "—")}${cell(esc(fmtDate(d.due)))}${cell(d.left == null ? "—" : String(d.left))}${cell(d.payoff ? esc(fmtDate(d.payoff, true)) : "—")}</tr>`,
             )
             .join("")}</table></div><p class="fin-note">Rates, minimums and due dates appear when the lender provides them.</p>`
         : noData("debt details")
