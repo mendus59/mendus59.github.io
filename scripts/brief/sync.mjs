@@ -155,7 +155,7 @@ const NOISE = /tickets?|on ice|trailer|box office|review|recap|episode|season \d
 // "ABC" also means the Australian Broadcasting Corporation, which has nothing to do with Disney.
 // Drop anything it publishes, and ABC stories from Australian outlets or about Australia unless another Disney name is in the headline.
 const ABC_AUSTRALIA_SOURCE = /abc\.net\.au|australian broadcasting/i;
-const AUSTRALIA = /\b(australian?s?|aussie|sydney|melbourne|brisbane|canberra|perth|adelaide|albanese|senate estimates|triple j|iview|abc (radio|tv|chair|board|managing director|md))\b/i;
+const AUSTRALIA = /\b(australian?s?|aussie|sydney|melbourne|brisbane|canberra|perth|adelaide|albanese|victorian?|queensland|nsw|tasmanian?|senate estimates|abc ombudsman|triple j|iview|abc (radio|tv|chair|board|managing director|md))\b/i;
 const DISNEY_NOT_ABC = /\b(disney|espn|hulu|marvel|pixar|lucasfilm|national geographic|imagineering|d'amaro|iger)/i;
 function isAbcAustralia(it, headline) {
   if (ABC_AUSTRALIA_SOURCE.test(`${it.sourceUrl} ${it.source}`)) return true;
@@ -163,6 +163,26 @@ function isAbcAustralia(it, headline) {
   let host = "";
   try { host = new URL(it.sourceUrl).hostname; } catch {}
   return /\.au$/i.test(host) || AUSTRALIA.test(headline) || AUSTRALIA.test(it.source);
+}
+// Only stories *about* ABC count, not stories *from* ABC: strip ABC bylines, show names and local stations,
+// then the headline still has to name ABC (or another Disney brand) to qualify.
+const ABC_PROGRAMMING = /^(video|watch|live)\b|abc news live|\bhighlights for\b|world news tonight|\babc news (podcast|update|daily)\b|\bstart here\b/i;
+const ABC_ATTRIBUTION = [
+  /\s*[|\-–—]\s*abc( news)?(\s*\d+)?\s*$/i, // "... | ABC News"
+  /\b(according to|told|tells?|to|via|on|in an?|for) abc( news)?('s)?( (interview|exclusive|poll|analysis|report))?\b/gi,
+  /\babc news('s?)? (reports?|reported|has learned|learned|exclusive|poll|analysis|investigation|has obtained|obtained|confirmed|contributor|correspondent|anchor|chief \w+ correspondent|live|exclusive:?)\b/gi,
+  /\(abc( news)?\)/gi,
+  /\babc\s?\d+\b|\b\d+\s?abc\b|\b(k|w)abc\b|\babc (affiliate|station)\b/gi, // ABC7, 6abc, WABC, local affiliates
+  /\babc('s)? (this week|good morning america|gma|the view|nightline|20\/20|world news)\b/gi,
+];
+// Unrelated companies that happen to be called ABC.
+const ABC_OTHER_COMPANY = /\babc (companies|company|industries|technologies|international|supply|group|bank|fine wine|carpet|plumbing|seafood|learning)\b/gi;
+function isAboutAbc(headline) {
+  if (ABC_PROGRAMMING.test(headline)) return false;
+  headline = headline.replace(ABC_OTHER_COMPANY, " ");
+  let h = headline;
+  for (const re of ABC_ATTRIBUTION) h = h.replace(re, " ");
+  return /\babc\b/i.test(h);
 }
 const SEGMENT = /\b(abc news|abc\b|espn|parks?|experiences|cruise|studios?|pixar|marvel|lucasfilm|hulu|disney\+|television|tv|film|animation|national geographic|fx\b)/i;
 
@@ -290,6 +310,7 @@ async function newsSearch(s) {
     if (!s.must.test(headline) || (s.also && !s.also.test(headline))) continue;
     if ((s.must === DISNEY || s.must === DISNEY_SECURITY) && NOISE.test(headline)) continue;
     if (isAbcAustralia(it, headline)) continue;
+    if (/\babc\b/i.test(headline) && !DISNEY_NOT_ABC.test(headline) && !isAboutAbc(headline)) continue;
     const [, color, category, impact, why] = s.rules.find(([re]) => re.test(headline));
     out.push({ color, headline, impact, category, why, source: it.source || "Google News", url: it.link, from: s.name });
   }
