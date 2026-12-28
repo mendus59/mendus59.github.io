@@ -136,6 +136,7 @@ function rssItems(xml) {
     pubDate: tag(it, "pubDate").trim(),
     description: stripTags(tag(it, "description")),
     source: stripTags(tag(it, "source")),
+    sourceUrl: decode(it.match(/<source\b[^>]*\burl="([^"]*)"/)?.[1] ?? "").trim(),
   }));
 }
 
@@ -151,6 +152,18 @@ const IDENTITY = /\b(saml|oidc|openid|oauth|scim|sso|single sign-on|mfa|multi-fa
 const TECH = /\b(tech|technology|enterprise technology|it\b|engineer|software|digital|data|cyber|security)/i;
 // Entertainment and shopping stories that mention Disney but say nothing about the company or its jobs.
 const NOISE = /tickets?|on ice|trailer|box office|review|recap|episode|season \d|\bcast\b|advent|\blego\b|toy|parade|christmas|holiday|halloween|\bride\b|merch|% off|\bdeals?\b on|black friday|cyber monday|\bbook\b|memoir|reportedly dated|emails reveal|movie|film review|watch|streaming (now|this)|where to stream|how to/i;
+// "ABC" also means the Australian Broadcasting Corporation, which has nothing to do with Disney.
+// Drop anything it publishes, and ABC stories from Australian outlets or about Australia unless another Disney name is in the headline.
+const ABC_AUSTRALIA_SOURCE = /abc\.net\.au|australian broadcasting/i;
+const AUSTRALIA = /\b(australian?s?|aussie|sydney|melbourne|brisbane|canberra|perth|adelaide|albanese|senate estimates|triple j|iview|abc (radio|tv|chair|board|managing director|md))\b/i;
+const DISNEY_NOT_ABC = /\b(disney|espn|hulu|marvel|pixar|lucasfilm|national geographic|imagineering|d'amaro|iger)/i;
+function isAbcAustralia(it, headline) {
+  if (ABC_AUSTRALIA_SOURCE.test(`${it.sourceUrl} ${it.source}`)) return true;
+  if (!/\babc\b/i.test(headline) || DISNEY_NOT_ABC.test(headline)) return false;
+  let host = "";
+  try { host = new URL(it.sourceUrl).hostname; } catch {}
+  return /\.au$/i.test(host) || AUSTRALIA.test(headline) || AUSTRALIA.test(it.source);
+}
 const SEGMENT = /\b(abc news|abc\b|espn|parks?|experiences|cruise|studios?|pixar|marvel|lucasfilm|hulu|disney\+|television|tv|film|animation|national geographic|fx\b)/i;
 
 const SEARCHES = [
@@ -276,6 +289,7 @@ async function newsSearch(s) {
     const headline = cleanTitle(it.title, it.source);
     if (!s.must.test(headline) || (s.also && !s.also.test(headline))) continue;
     if ((s.must === DISNEY || s.must === DISNEY_SECURITY) && NOISE.test(headline)) continue;
+    if (isAbcAustralia(it, headline)) continue;
     const [, color, category, impact, why] = s.rules.find(([re]) => re.test(headline));
     out.push({ color, headline, impact, category, why, source: it.source || "Google News", url: it.link, from: s.name });
   }
