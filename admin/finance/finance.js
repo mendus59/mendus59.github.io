@@ -609,6 +609,19 @@ function subActions(redraw) {
       } else await saveOverrides({ subs });
       redraw();
     },
+    // A bill that moved to a new servicer: the new servicer's charges (group key k) join the old bill's (key).
+    // null undoes it. "Not it" on a suggestion is remembered so it isn't suggested again.
+    moveBill: async (key, m) => {
+      const moves = { ...(ov().moves || {}) };
+      if (m) moves[key] = { k: m.k, fromName: m.fromName, toName: m.toName, on: m.on || new Date().toISOString().slice(0, 10) };
+      else delete moves[key];
+      await saveOverrides({ moves });
+      redraw();
+    },
+    notMoved: async (key, k) => {
+      await saveOverrides({ moveNo: { ...(ov().moveNo || {}), [`${key}|${k}`]: 1 } });
+      redraw();
+    },
     addManual: async (m) => {
       await saveOverrides({ manualSubs: [...(ov().manualSubs || []), { ...m, id: Math.random().toString(36).slice(2, 10) }] });
       redraw();
