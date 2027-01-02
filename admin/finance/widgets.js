@@ -272,6 +272,7 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
       <div id="bills"></div>
     </div>
   </div>
+  <div class="panel" id="switches" hidden></div>
   <div class="panel" id="renewals"></div>
   <p class="fin-note">Subscriptions and bills are inferred from charges that repeat over more than 30 days, and from email receipts (5 years of them) that repeat monthly, quarterly or yearly, which catches yearly renewals your bank history is too short to show. Upcoming dates are projections, not statements from the biller.</p>
 
@@ -524,7 +525,8 @@ export function renderSpending(root, snap, budgets, prefs, setPrefs, saveBudgets
     }),
   );
 
-  // Upcoming renewals
+  // Bills that switched servicers, then upcoming renewals
+  drawSwitches($("#switches"), snap, actions);
   drawRenewals($("#renewals"), snap, actions);
 
   // Filters
@@ -617,6 +619,64 @@ export function wireSubFix(root, actions) {
   );
 }
 
+// Switched servicers: a bill that didn't come (or stopped) next to a similar charge from a new merchant around the due
+// date, to confirm as the same bill under its new servicer; a picker for choosing the charge yourself; and the switches
+// you confirmed, which can be undone. Hidden when there's nothing to show.
+function drawSwitches(el, snap, actions) {
+  const list = snap.switches || [];
+  const done = snap.switched || [];
+  if (!list.length && !done.length) return void (el.hidden = true);
+  el.hidden = false;
+  const can = !!actions.moveBill;
+  const nm = (s) => esc(s.label || s.name);
+  const status = (s) =>
+    s.stopped ? `stopped after ${esc(fmtDate(s.last))}` : `<span class="fin-pill odd-pill">missed</span> due ${esc(fmtDate(s.due))}, last paid ${esc(fmtDate(s.last))}`;
+  const data = (s, c) => `data-key="${esc(s.key)}" data-k="${esc(c.k)}" data-from="${esc(s.name)}" data-to="${esc(c.name)}" data-on="${esc(c.d)}"`;
+  const row = (s) => {
+    const c = s.suggest;
+    const pick = s.picks?.length
+      ? `<select class="sw-pick" data-key="${esc(s.key)}" data-from="${esc(s.name)}" aria-label="New servicer for ${nm(s)}"><option value="">${c ? "Another charge…" : "Pick the new servicer's charge…"}</option>${s.picks
+          .filter((p) => !c || p.k !== c.k)
+          .map((p) => `<option value="${esc(p.k)}" data-to="${esc(p.name)}" data-on="${esc(p.d)}">${esc(p.name)} · ${esc(money(p.amt))} · ${esc(fmtDate(p.d))}${p.a ? ` · ${esc(p.a)}` : ""}</option>`)
+          .join("")}</select>`
+      : `<small class="muted">No similar charge since it was last paid.</small>`;
+    return `<tr><td>${nm(s)}${s.label ? ` <small class="muted">billed as ${esc(s.name)}</small>` : ""}<small class="muted tx-sub">${esc(money(s.amount))} ${esc(FREQ_NAME[s.freq] || s.freq)} · ${status(s)}</small></td>
+      <td>${
+        c
+          ? `<b>${esc(c.name)}</b><small class="muted tx-sub">${esc(money(c.amt))} on ${esc(fmtDate(c.d))}${c.a ? ` · ${esc(c.a)}` : ""}${c.sameCat ? " · same category" : ""}</small>`
+          : '<small class="muted">No likely match found</small>'
+      }</td>
+      <td>${
+        can
+          ? `<span class="sub-ctl">${c ? `<button type="button" class="btn btn-sm btn-primary sw-yes" ${data(s, c)}>Same bill, new servicer</button><button type="button" class="btn btn-sm sw-no" data-key="${esc(s.key)}" data-k="${esc(c.k)}">Not it</button>` : ""}${pick}</span>`
+          : ""
+      }</td></tr>`;
+  };
+  el.innerHTML = `<h2 class="fin-h">Switched servicers</h2>
+    <p class="muted fin-sub">Bills that didn't come when expected (or stopped), with any similar charge to a new merchant around the same time. Confirm one and the new servicer's charges count as the same bill: it keeps its history, name, tag and type, leaves the missed list and stays in the forecast.</p>
+    ${list.length ? `<div class="fin-scroll"><table class="viz-tbl"><tr><th>Bill</th><th>Likely new servicer</th><th></th></tr>${list.map(row).join("")}</table></div>` : ""}
+    ${
+      done.length
+        ? `<details class="fin-sub"${list.length ? "" : " open"}><summary>Switches you confirmed (${done.length})</summary>${done
+            .map((d) => `<div class="btn-row">${esc(d.name)}: ${esc(d.from)} → <b>${esc(d.to)}</b>${d.on ? ` since ${esc(fmtDate(d.on))}` : ""}${can ? ` <button type="button" class="btn btn-sm" data-unmove="${esc(d.key)}">Undo</button>` : ""}</div>`)
+            .join("")}</details>`
+        : ""
+    }
+    <p class="fin-note">A match is a charge after the bill's last payment, to a merchant you hadn't paid before it, within about 15% of the usual amount (more for bills that vary), near the due date; the same category and account count in its favor. "Not it" won't suggest that merchant for that bill again.</p>`;
+  if (!can) return;
+  el.querySelectorAll(".sw-yes").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.moveBill(b.dataset.key, { k: b.dataset.k, fromName: b.dataset.from, toName: b.dataset.to, on: b.dataset.on }))));
+  el.querySelectorAll(".sw-no").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.notMoved(b.dataset.key, b.dataset.k))));
+  el.querySelectorAll("[data-unmove]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.moveBill(b.dataset.unmove, null))));
+  el.querySelectorAll(".sw-pick").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      const o = sel.selectedOptions[0];
+      if (!sel.value) return;
+      sel.disabled = true;
+      actions.moveBill(sel.dataset.key, { k: sel.value, fromName: sel.dataset.from, toName: o.dataset.to, on: o.dataset.on });
+    }),
+  );
+}
+
 // Upcoming renewals: the next 60 days, ones that didn't come when expected, and renewal or trial emails for services
 // not found otherwise. Plus adding a subscription by hand and bringing back ones marked "not a subscription".
 function drawRenewals(el, snap, actions) {
@@ -624,7 +684,8 @@ function drawRenewals(el, snap, actions) {
   if (!list) return void (el.innerHTML = `<h2 class="fin-h">Upcoming renewals</h2>${noData("renewals")}`);
   const today = new Date().toISOString().slice(0, 10);
   const inDays = (d) => Math.round((new Date(`${d}T12:00:00`) - new Date(`${today}T12:00:00`)) / 864e5);
-  const when = (r) => (r.missed ? `<span class="fin-pill odd-pill" title="Expected ${esc(fmtDate(r.d))} and not seen yet">missed</span>` : inDays(r.d) <= 0 ? "today" : inDays(r.d) === 1 ? "tomorrow" : `in ${inDays(r.d)} days`);
+  const swKeys = new Set((snap.switches || []).map((s) => s.key));
+  const when = (r) => (r.missed ? `<span class="fin-pill odd-pill" title="Expected ${esc(fmtDate(r.d))} and not seen yet">missed</span>${swKeys.has(r.key) ? ' <button type="button" class="linkish sw-jump">new servicer?</button>' : ""}` : inDays(r.d) <= 0 ? "today" : inDays(r.d) === 1 ? "tomorrow" : `in ${inDays(r.d)} days`);
   const tags = (r) =>
     `${subTags(r)}${r.likely ? ' <span class="fin-pill svc-pill" title="One charge from a service that usually bills yearly. Correct it if it isn\'t.">likely yearly</span>' : ""}${r.manual ? ' <span class="fin-pill svc-pill">added by you</span>' : ""}${r.marked ? ' <span class="fin-pill svc-pill">marked by you</span>' : ""}${
       r.notice ? ` <a class="fin-pill rc-pill" href="${esc(receiptUrl(r.notice.g))}" target="_blank" rel="noopener noreferrer" title="${esc(r.notice.s || "")}">✉ ${r.notice.kind === "trial" ? "trial ending" : r.notice.kind === "price" ? "price change" : "renewal notice"}</a>` : ""
@@ -632,7 +693,7 @@ function drawRenewals(el, snap, actions) {
   const rows = list
     .map(
       (r) =>
-        `<tr${r.missed ? ' class="missed-row"' : ""}><td class="nw">${esc(fmtDate(r.d))}<small class="muted tx-sub">${when(r)}</small></td><td>${subLabel(r)}${tags(r)}<small class="muted tx-sub">${esc(r.kind === "trial" ? "trial ends" : FREQ_NAME[r.freq] || r.freq || "")}${r.kind === "bill" ? " · bill" : ""}${r.kindFixed || r.fixed || r.label ? " · set by you" : ""}</small></td>${cell(r.amount ? money(r.amount) + (r.was ? `<small class="muted tx-sub">was ${money(r.was)}</small>` : "") : "—")}<td>${subFixSelect(r, actions)}</td></tr>`,
+        `<tr${r.missed ? ' class="missed-row"' : ""}><td class="nw">${esc(fmtDate(r.d))}<small class="muted tx-sub">${when(r)}</small></td><td>${subLabel(r)}${tags(r)}<small class="muted tx-sub">${esc(r.kind === "trial" ? "trial ends" : FREQ_NAME[r.freq] || r.freq || "")}${r.kind === "bill" ? " · bill" : ""}${r.wasName ? ` · was ${esc(r.wasName)}` : ""}${r.kindFixed || r.fixed || r.label ? " · set by you" : ""}</small></td>${cell(r.amount ? money(r.amount) + (r.was ? `<small class="muted tx-sub">was ${money(r.was)}</small>` : "") : "—")}<td>${subFixSelect(r, actions)}</td></tr>`,
     )
     .join("");
   const yearly = list.filter((r) => !r.missed && (r.freq === "annual" || r.freq === "quarterly"));
@@ -656,6 +717,7 @@ function drawRenewals(el, snap, actions) {
     }
     <p class="fin-note">Dates come from your charges, 5 years of email receipts (yearly ones often only show there), renewal, trial-ending and price-change emails, and a list of services that usually bill yearly ("likely yearly"). Set each one's type (subscription, bill, auto reload, unsubscribed or not recurring), give it your own name (the billed name stays beside it) and how often it bills with the menus beside it; your choice is kept. Use ↻ on a charge under Transactions to mark it as repeating, or add one yourself.</p>`;
   wireSubFix(el, actions);
+  el.querySelectorAll(".sw-jump").forEach((b) => (b.onclick = () => el.parentElement.querySelector("#switches")?.scrollIntoView({ behavior: "smooth", block: "start" })));
   el.querySelectorAll("[data-unhide]").forEach((b) => (b.onclick = () => ((b.disabled = true), actions.setSub(b.dataset.unhide, { off: 0 }))));
   const form = el.querySelector("#subForm");
   const add = el.querySelector("#addSub");

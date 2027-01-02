@@ -482,18 +482,49 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   // with two charges, or with one when it says how often it bills.
   const recurring = [];
   const groups = new Map();
-  for (const t of sSpendClean.filter((t) => t.amt > 0 && !t.p && t.d >= addMonths(curKey, -13))) {
-    // An Amazon charge matched to a single item (a channel subscription, Subscribe & Save) repeats by item, not by "Amazon".
+  // An Amazon charge matched to a single item (a channel subscription, Subscribe & Save) repeats by item, not by "Amazon".
+  const groupKey = (t) => {
     const svc = !t.rc && processorOf(t);
-    const k =
-      t.via === "amazon" && t.items?.length === 1
-        ? `amazon:${t.items[0].toLowerCase()}`
-        : svc
-          ? `${svc.toLowerCase()} ${t.amt.toFixed(2)}`
-          : (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
+    return t.via === "amazon" && t.items?.length === 1
+      ? `amazon:${t.items[0].toLowerCase()}`
+      : svc
+        ? `${svc.toLowerCase()} ${t.amt.toFixed(2)}`
+        : (t.m || t.n || "").toLowerCase().replace(/[0-9#*]+/g, "").replace(/\s+/g, " ").trim();
+  };
+  const recentSpend = sSpendClean.filter((t) => t.amt > 0 && !t.p && t.d >= addMonths(curKey, -13));
+  for (const t of recentSpend) {
+    const k = groupKey(t);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
+  // Bills that switched servicers (you said so under Spending → Switched servicers): the new servicer's charges join
+  // the old bill's, so it keeps its history, your settings and its place in the forecast instead of showing as
+  // missed. Kept by the old bill's key; a second switch (B → C after A → B) follows on from the first.
+  const moves = raw.overrides?.moves || {};
+  const moveOf = new Map(); // group key → the bill it now belongs to
+  const switchedBy = new Map(); // bill key → [{ from, to, on }]
+  const rootOf = (k) => {
+    for (let i = 0; i < 20 && moveOf.has(k); i++) k = moveOf.get(k);
+    return k;
+  };
+  for (const [from, m] of Object.entries(moves).sort((a, b) => String(a[1]?.on || "").localeCompare(String(b[1]?.on || "")))) {
+    if (!m?.k || m.k === from) continue;
+    const root = rootOf(from);
+    if (m.k === root || rootOf(m.k) === root) continue;
+    const oldList = groups.get(root);
+    const newList = groups.get(m.k);
+    moveOf.set(m.k, root);
+    const fromName = oldList?.at(-1)?.m || oldList?.at(-1)?.n || m.fromName || from;
+    const toName = newList?.at(-1)?.m || newList?.at(-1)?.n || m.toName || m.k;
+    if (!switchedBy.has(root)) switchedBy.set(root, []);
+    switchedBy.get(root).push({ from: fromName, to: toName, on: newList?.[0]?.d || m.on, k: m.k, oldKey: from });
+    if (!newList) continue;
+    groups.delete(m.k);
+    if (oldList) oldList.push(...newList);
+    else groups.set(root, [...newList]);
+  }
+  // Repeating bills that stopped in the last five months, for spotting a switch after the "missed" window has passed.
+  const ended = [];
   const PERIOD = { weekly: 7, monthly: 30, quarterly: 91, annual: 365 };
   const RELOAD_WORDS = /reload|re-load|top ?up|topup|auto-?load|autoload|add(ed)? (funds|value|money)|stored value|wallet|orca|clipper|good ?to ?go|e-?z ?pass|ezpass|fastrak|sunpass|peach pass|i-?pass|txtag|toll|transit|starbucks card|prepaid|gift card balance|parking balance/i;
   function autoReload(k, list, med) {
@@ -544,16 +575,24 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       if (!freq || (!rsub && ((freq !== "annual" && list.length < 3) || daysBetween(list[0].d, list.at(-1).d) <= 30))) continue;
     } else if (rsub && rfq && rfq !== "weekly" && daysBetween(list[0].d, today) <= PERIOD[rfq] + 15) freq = rfq;
     else continue;
-    const amt = med(list.map((t) => t.amt));
-    if (list.slice(-3).some((t) => Math.abs(t.amt - amt) > amt * 0.25)) continue;
+    const sw = switchedBy.get(k);
+    // After a switch the new servicer's amount can differ (escrow, fees), so only its own charges set the amount.
+    const amtList = sw ? list.filter((t) => t.d >= sw.at(-1).on) : list;
+    const amt = med((amtList.length ? amtList : list).map((t) => t.amt));
+    if ((amtList.length ? amtList : list).slice(-3).some((t) => Math.abs(t.amt - amt) > amt * 0.25)) continue;
     const last = list.at(-1);
     const step = { weekly: 7, monthly: 0, annual: 0 }[freq];
     let next;
     if (freq === "monthly" || freq === "quarterly") next = addMonths(last.d.slice(0, 7), freq === "monthly" ? 1 : 3) + last.d.slice(7);
     else if (freq === "annual") next = String(+last.d.slice(0, 4) + 1) + last.d.slice(4);
     else next = new Date(new Date(`${last.d}T12:00:00`).getTime() + step * 864e5).toISOString().slice(0, 10);
-    if (daysBetween(next, today) > (freq === "quarterly" ? 120 : 45)) continue; // stopped
     const billish = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "GOVERNMENT_AND_NON_PROFIT"].includes(last.c1) || /INSURANCE/.test(last.c2 || "");
+    if (daysBetween(next, today) > (freq === "quarterly" ? 120 : 45)) {
+      // stopped
+      if (daysBetween(next, today) <= 150 && list.length >= 3 && freq !== "weekly")
+        ended.push({ name: last.m || last.n, amount: r2(last.amt), kind: billish ? "bill" : "subscription", freq, next, key: k, a: last.a, c1: last.c1, hist: list.map((t) => ({ d: t.d, amt: r2(t.amt), id: t.src || t.id })) });
+      continue;
+    }
     const svc = last.svc || processorOf(last);
     const withRc = list.filter((t) => t.rc?.g && !t.rc.inf);
     const name = k.startsWith("amazon:") ? `${last.items[0]} (Amazon)` : !last.rc && svc ? `${svc} payment of ${money(last.amt)}` : last.m || last.n;
@@ -563,6 +602,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
       ...(svc ? { via: svc } : {}),
       ...(withRc.length ? { g: withRc.at(-1).rc.g, receipts: withRc.length } : {}),
       ...(rsub ? { rsub: 1 } : {}),
+      ...(sw ? { switched: sw.map(({ from, to, on }) => ({ from, to, on })), c1: last.c1 } : { c1: last.c1 }),
     });
   }
 
@@ -721,6 +761,73 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   }
   // A renewal that should have shown up by now but hasn't.
   for (const r of recurring) r.missed = r.kind !== "reload" && GRACE[r.freq] && r.freq !== "weekly" && daysBetween(r.next, today) > GRACE[r.freq] ? 1 : 0;
+  // ---- bills that may have switched servicers ----
+  // A bill that didn't come (missed) or stopped, and a charge to a merchant you hadn't paid before, for about the same
+  // amount, around when the bill was due: likely the same bill under a new servicer (a sold mortgage or loan, a
+  // utility or insurer that changed names). You confirm it under Spending → Switched servicers, or pick the charge.
+  const firstSeen = new Map();
+  for (const t of recentSpend) {
+    const k = rootOf(groupKey(t));
+    if (!firstSeen.has(k) || firstSeen.get(k) > t.d) firstSeen.set(k, t.d);
+  }
+  const moveNo = raw.overrides?.moveNo || {};
+  const inOther = new Map(); // charge id → the recurring entry it belongs to
+  for (const r of recurring) for (const h of r.hist) inOther.set(h.id, r);
+  const GROUP_KEY = (key) => !/^(rc|yr|tx|man|reload|notice):/.test(key);
+  const switchCands = (r, loose) => {
+    const last = r.hist.at(-1);
+    const amts = r.hist.slice(-6).map((h) => h.amt);
+    const mean = sum(amts) / amts.length;
+    const sd = Math.sqrt(sum(amts.map((x) => (x - mean) ** 2)) / amts.length);
+    const tol = loose ? Math.max(r.amount * 0.6, 10) : Math.max(r.amount * 0.15, 2 * sd, 3);
+    const from = plusDays(r.next, loose ? -25 : -12);
+    const to = loose ? today : plusDays(r.next, Math.min(45, (PERIOD[r.freq] || 30) / 2 + 10));
+    const seenK = new Map();
+    for (const t of recentSpend) {
+      if (t.d <= last.d || t.d < from || t.d > to || t.d > today) continue;
+      const k = rootOf(groupKey(t));
+      if (k === r.key || moveOf.get(k) === r.key) continue;
+      const diff = Math.abs(t.amt - r.amount);
+      if (diff > tol) continue;
+      // The new servicer is new: nothing paid to it before the old bill's last charge.
+      const fresh = (firstSeen.get(k) || t.d) >= plusDays(last.d, -3);
+      if (!loose && !fresh) continue;
+      const other = inOther.get(t.src || t.id);
+      if (!loose && other && other.key !== r.key && other.hist[0].d < last.d) continue;
+      if (!loose && moveNo[`${r.key}|${k}`]) continue;
+      const sameCat = !!r.c1 && r.c1 === t.c1;
+      const score = diff / Math.max(r.amount, 1) + Math.abs(daysBetween(r.next, t.d)) / 30 + (sameCat ? 0 : 0.5) + (t.a === r.a ? 0 : 0.1) + (fresh ? 0 : 0.5);
+      const c = { k, id: t.src || t.id, d: t.d, amt: r2(t.amt), name: t.m || t.n, a: acct.get(t.a) ? accountLabel(acct.get(t.a), cfg) : "", sameCat, score: Math.round(score * 1000) / 1000 };
+      if (!seenK.has(k) || seenK.get(k).score > c.score) seenK.set(k, c);
+    }
+    return [...seenK.values()].sort((a, b) => a.score - b.score);
+  };
+  const switchable = [
+    ...recurring.filter((r) => r.missed && (r.kind === "bill" || r.kind === "subscription") && GROUP_KEY(r.key)),
+    ...ended.filter((e) => !subFix[e.key]?.off && !subFix[e.key]?.cancel && !moves[e.key]).map((e) => ({ ...e, label: subFix[e.key]?.label, stopped: 1 })),
+  ];
+  const switches = switchable
+    .map((r) => {
+      const best = switchCands(r, false)[0];
+      const picks = switchCands(r, true).slice(0, 8);
+      return {
+        key: r.key, name: r.name, label: r.label, amount: r.amount, freq: r.freq, kind: r.kind, due: r.next, last: r.hist.at(-1).d, stopped: r.stopped ? 1 : 0,
+        ...(best && best.score <= 0.6 ? { suggest: best } : {}), picks,
+      };
+    })
+    .sort((a, b) => !!b.suggest - !!a.suggest || a.due.localeCompare(b.due));
+  const switched = [...switchedBy.entries()].flatMap(([k, list]) => {
+    const r = recurring.find((x) => x.key === k);
+    return list.map((s) => ({ key: s.oldKey, bill: k, name: r?.label || r?.name || s.to, from: s.from, to: s.to, on: s.on }));
+  });
+  const sugg = switches.filter((s) => s.suggest);
+  if (sugg.length)
+    alerts.push({
+      level: "info",
+      title: `Bill${sugg.length > 1 ? "s" : ""} may have switched servicers:`,
+      text: sugg.slice(0, 4).map((s) => `${s.label || s.name} → ${s.suggest.name} (${money(s.suggest.amt)} on ${s.suggest.d})`).join("; ") + ". Confirm under Spending → Switched servicers.",
+    });
+
   // Upcoming renewals (60 days), missed ones, and notices about services not found yet.
   const horizon = plusDays(today, 60);
   const lastByName = new Map();
@@ -728,7 +835,7 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
   const renewals = [
     ...recurring
       .filter((r) => r.kind !== "reload" && STEP[r.freq] && r.freq !== "weekly" && (r.missed || (r.next >= plusDays(today, -3) && r.next <= horizon)))
-      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, kindFixed: r.kindFixed, fixed: r.fixed, manualId: r.manualId, label: r.label, tag: r.tag, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice })),
+      .map((r) => ({ name: r.name, d: r.next, amount: r.newAmount || r.amount, was: r.newAmount ? r.amount : undefined, freq: r.freq, kind: r.kind, kindFixed: r.kindFixed, fixed: r.fixed, manualId: r.manualId, label: r.label, tag: r.tag, key: r.key, via: r.via, g: r.g, receipts: r.receipts, missed: r.missed, likely: r.likely, manual: r.manual, marked: r.marked, fromEmail: r.fromEmail, notice: r.notice, ...(r.switched ? { wasName: r.switched.at(-1).from } : {}) })),
     ...[...lastByName.entries()]
       .map(([k, n]) => ({ n, key: `notice:${k}`, fix: subFix[`notice:${k}`] || {} }))
       .filter(({ n, key, fix }) => {
@@ -960,6 +1067,8 @@ export function buildSnapshot(raw, cfgIn, now = new Date()) {
     renewals,
     hiddenSubs,
     cancelledSubs,
+    switches,
+    switched,
     allAccounts,
     debts,
     jointDeposits,
