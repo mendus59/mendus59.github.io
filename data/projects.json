@@ -9,7 +9,7 @@
       "Pick ingredients to get ranked pairings and recipe ideas that use your basket.",
       "Over 5,000 top-rated, diet-tagged recipes from recipe sites and Michelin-starred chefs, each linked to its source.",
       "See USDA nutrition per serving, compare substitutions, and plan a week of meals with an aisle-sorted grocery list.",
-      "Photograph a recipe in a cookbook to read it with OCR, check it, and save it to your account with the book it came from.",
+      "Add recipes from a website link or cookbook photo, split into parts like dough and sauce that you can skip, replace or reuse.",
       "Works without an account; sign in with Google to sync recipes and plans and share them with friends."
     ],
     "icon": "assets/icons/freshforager.svg",
@@ -775,7 +775,7 @@
       "Gives each item a plain-language summary and its full text as clean paragraphs, laid out by section.",
       "Explains each rating, linking the closest earlier items or showing how similar situations were handled before.",
       "Ingests public records daily (Federal Register, Congress, Supreme Court) and scores new entries within a small budget.",
-      "Flags items no longer in effect (revoked, overruled, struck down or repealed), read from the records that came after.",
+      "Flags items no longer in effect (revoked, overruled, struck down or repealed) or paused by a court, and filters by why.",
       "Marks each checked citation as appropriate, a stretch, or improper, explains each flagged one in plain words, and filters by it."
     ],
     "icon": "assets/icons/is_this_normal.svg",
